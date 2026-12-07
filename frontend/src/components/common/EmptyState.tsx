@@ -22,9 +22,9 @@ export const ErrorBanner: React.FC<{
   onRetry?: () => void
 }> = ({ message, onDismiss, onRetry }) => (
   <div className="bg-[#F43F5E]/10 border border-[#F43F5E]/30 text-[#FDA4AF] px-4 py-3 rounded-lg flex items-center justify-between gap-3 text-[13px]">
-    <div className="flex items-center gap-2.5 min-w-0">
-      <AlertCircle className="w-4 h-4 text-[#F43F5E] shrink-0" />
-      <span className="truncate">{message}</span>
+    <div className="flex items-start gap-2.5 min-w-0">
+      <AlertCircle className="w-4 h-4 text-[#F43F5E] shrink-0 mt-0.5" />
+      <span className="break-words leading-relaxed">{message}</span>
     </div>
     <div className="flex items-center gap-2 shrink-0">
       {onRetry && (
