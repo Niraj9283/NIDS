@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from functools import lru_cache
 from pathlib import Path
 from typing import List
@@ -10,6 +11,8 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 BASE_DIR = Path(__file__).resolve().parents[2]
+IS_VERCEL = bool(os.getenv("VERCEL") or os.getenv("VERCEL_ENV"))
+_RUNTIME_DATA_DIR = Path("/tmp/sentinelx") if IS_VERCEL else BASE_DIR
 
 
 class Settings(BaseSettings):
@@ -30,7 +33,7 @@ class Settings(BaseSettings):
     REFRESH_TOKEN_EXPIRE_DAYS: int = 7
 
     # Database
-    DATABASE_URL: str = f"sqlite:///{(BASE_DIR / 'sentinelx_local.db').as_posix()}"
+    DATABASE_URL: str = f"sqlite:///{(_RUNTIME_DATA_DIR / 'sentinelx_local.db').as_posix()}"
     POSTGRES_HOST: str = "localhost"
     POSTGRES_PORT: int = 5432
     POSTGRES_DB: str = "sentinelx"
@@ -45,10 +48,10 @@ class Settings(BaseSettings):
 
     # Paths
     MODEL_DIR: str = str(BASE_DIR / "saved_models")
-    DATASET_RAW_DIR: str = str(BASE_DIR / "datasets" / "raw")
-    DATASET_PROCESSED_DIR: str = str(BASE_DIR / "datasets" / "processed")
+    DATASET_RAW_DIR: str = str(_RUNTIME_DATA_DIR / "datasets" / "raw")
+    DATASET_PROCESSED_DIR: str = str(_RUNTIME_DATA_DIR / "datasets" / "processed")
     DATASET_SAMPLES_DIR: str = str(BASE_DIR / "datasets" / "samples")
-    REPORTS_DIR: str = str(BASE_DIR / "reports")
+    REPORTS_DIR: str = str(_RUNTIME_DATA_DIR / "reports")
     ENABLE_GPU: bool = True
 
     # Detection weights

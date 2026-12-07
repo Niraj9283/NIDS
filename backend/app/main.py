@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import logging
 from contextlib import asynccontextmanager
+from pathlib import Path
 
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
 
 from backend.app.config import get_settings
 from backend.app.database.connection import init_db
@@ -120,6 +123,26 @@ def create_app() -> FastAPI:
     @app.websocket("/ws/dashboard")
     async def ws_dashboard(websocket: WebSocket):
         await _ws_loop("dashboard", websocket)
+
+    # Serve compiled Vite SPA when bundled (e.g., unified container deployment on Vercel)
+    frontend_dir = Path(__file__).resolve().parents[2] / "frontend_dist"
+    if frontend_dir.is_dir() and (frontend_dir / "index.html").is_file():
+        assets_dir = frontend_dir / "assets"
+        if assets_dir.is_dir():
+            app.mount("/assets", StaticFiles(directory=str(assets_dir)), name="spa-assets")
+
+        frontend_root = frontend_dir.resolve()
+        index_file = frontend_root / "index.html"
+
+        @app.get("/{full_path:path}", include_in_schema=False)
+        async def serve_spa(full_path: str):
+            if full_path.startswith("api/") or full_path == "api" or full_path.startswith("ws/"):
+                raise HTTPException(status_code=404, detail="Not found")
+            if full_path:
+                candidate = (frontend_root / full_path).resolve()
+                if candidate.is_relative_to(frontend_root) and candidate.is_file():
+                    return FileResponse(str(candidate))
+            return FileResponse(str(index_file))
 
     return app
 

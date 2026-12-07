@@ -17,9 +17,22 @@ class Base(DeclarativeBase):
     """Declarative base for all SentinelX ORM models."""
 
 
+def _normalize_database_url(url: str) -> str:
+    if url.startswith("postgres://"):
+        return url.replace("postgres://", "postgresql+psycopg://", 1)
+    if url.startswith("postgresql://"):
+        return url.replace("postgresql://", "postgresql+psycopg://", 1)
+    return url
+
+
 def _build_engine():
     settings = get_settings()
-    url = settings.DATABASE_URL
+    url = _normalize_database_url(settings.DATABASE_URL)
+    if url.startswith("sqlite:///"):
+        db_file = url.removeprefix("sqlite:///")
+        from pathlib import Path
+
+        Path(db_file).parent.mkdir(parents=True, exist_ok=True)
     connect_args = {}
     if url.startswith("sqlite"):
         connect_args = {"check_same_thread": False}
