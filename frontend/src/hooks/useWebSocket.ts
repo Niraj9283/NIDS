@@ -25,8 +25,15 @@ export function useWebSocket<T = unknown>(
 
     const connect = () => {
       if (!active) return
-      const proto = window.location.protocol === 'https:' ? 'wss' : 'ws'
-      const url = `${proto}://${window.location.host}/ws/${channel}`
+      const apiBase = import.meta.env.VITE_API_BASE_URL as string | undefined
+      let url: string
+      if (apiBase && /^https?:\/\//i.test(apiBase)) {
+        const wsBase = apiBase.replace(/^http/i, 'ws').replace(/\/+$/, '')
+        url = `${wsBase}/ws/${channel}`
+      } else {
+        const proto = window.location.protocol === 'https:' ? 'wss' : 'ws'
+        url = `${proto}://${window.location.host}/ws/${channel}`
+      }
       ws = new WebSocket(url)
 
       ws.onopen = () => {
