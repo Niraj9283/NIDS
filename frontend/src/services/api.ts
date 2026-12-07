@@ -74,6 +74,9 @@ api.interceptors.response.use(
 
 export function extractErrorMessage(err: unknown, fallback = 'Request failed'): string {
   if (axios.isAxiosError(err)) {
+    if (err.response?.status === 405 && !API_BASE) {
+      return 'Backend API is not connected on this static host (HTTP 405). Configure VITE_API_BASE_URL for your FastAPI backend, or open the local app at http://127.0.0.1:5173.'
+    }
     const detail = err.response?.data?.detail
     if (typeof detail === 'string') return detail
     if (Array.isArray(detail) && detail.length > 0) {
