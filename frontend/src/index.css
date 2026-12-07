@@ -1,0 +1,81 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --soc-bg: #0B0C0F;
+  --soc-rail: #101216;
+  --soc-inset: #111318;
+  --soc-card: #15181E;
+  --soc-elevated: #1C2028;
+  --soc-border: #232732;
+  --soc-border-strong: #2F3543;
+  --soc-text: #ECEEF2;
+  --soc-text-secondary: #9CA3AF;
+  --soc-text-muted: #6B7280;
+  --soc-accent: #5E6AD2;
+  --soc-accent-hover: #4F5BC4;
+  --soc-teal: #2DD4BF;
+}
+
+@layer base {
+  html,
+  body {
+    background-color: #0B0C0F;
+    color: #ECEEF2;
+    font-family: 'IBM Plex Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    font-size: 14px;
+    line-height: 1.5;
+    font-feature-settings: 'cv02', 'cv03', 'cv04', 'cv11';
+  }
+
+  button:focus-visible,
+  input:focus-visible,
+  select:focus-visible,
+  textarea:focus-visible,
+  a:focus-visible {
+    outline: 2px solid #5E6AD2;
+    outline-offset: 2px;
+  }
+}
+
+@layer components {
+  .soc-card {
+    @apply bg-[#15181E] border border-[#232732] rounded-lg shadow-[0_1px_0_0_rgba(255,255,255,0.03)_inset];
+  }
+
+  .soc-card-inset {
+    @apply bg-[#111318] border border-[#232732] rounded-lg;
+  }
+
+  .soc-input {
+    @apply bg-[#0E1014] border border-[#232732] rounded-md px-3 py-2 text-[13px] text-[#ECEEF2] placeholder-[#6B7280] transition-colors duration-150 hover:border-[#2F3543] focus:border-[#5E6AD2] focus:outline-none;
+  }
+
+  .soc-btn-primary {
+    @apply inline-flex items-center justify-center gap-2 px-3.5 py-2 rounded-md bg-[#5E6AD2] hover:bg-[#4F5BC4] disabled:opacity-40 disabled:pointer-events-none text-white text-[13px] font-medium transition-colors duration-150 shadow-[0_1px_0_0_rgba(255,255,255,0.14)_inset];
+  }
+
+  .soc-btn-secondary {
+    @apply inline-flex items-center justify-center gap-2 px-3.5 py-2 rounded-md bg-[#1C2028] hover:bg-[#232833] disabled:opacity-40 disabled:pointer-events-none text-[#ECEEF2] border border-[#2F3543] text-[13px] font-medium transition-colors duration-150;
+  }
+
+  .soc-btn-danger {
+    @apply inline-flex items-center justify-center gap-2 px-3.5 py-2 rounded-md bg-[#F43F5E]/15 hover:bg-[#F43F5E]/25 disabled:opacity-40 disabled:pointer-events-none text-[#FDA4AF] border border-[#F43F5E]/35 text-[13px] font-medium transition-colors duration-150;
+  }
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: #101216;
+}
+::-webkit-scrollbar-thumb {
+  background: #232732;
+  border-radius: 3px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #2F3543;
+}

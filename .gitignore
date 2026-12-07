@@ -1,0 +1,50 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.venv/
+venv/
+env/
+*.egg-info/
+dist/
+build/
+.pytest_cache/
+
+# Environment & Secrets
+.env
+.env.local
+.env.production
+*.pem
+*.key
+
+# Node / Frontend
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+
+# Large Datasets & Generated Artifacts
+MachineLearningCVE/
+datasets/raw/*.csv
+datasets/raw/**/*.csv
+datasets/raw/*.parquet
+datasets/processed/*.parquet
+datasets/processed/*.csv
+datasets/processed/*.pkl
+saved_models/**/*.pkl
+saved_models/**/*.joblib
+saved_models/**/*.pt
+saved_models/**/*.pth
+saved_models/**/*.json
+reports/*.pdf
+reports/*.csv
+*.db
+*.sqlite
+*.sqlite3
+*.log
+
+# IDE
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
