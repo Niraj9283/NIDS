@@ -17,4 +17,3 @@ MachineLearningCVE/
 datasets/raw/*.csv
 datasets/processed/
 reports/
-saved_models/

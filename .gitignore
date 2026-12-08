@@ -31,11 +31,6 @@ datasets/raw/*.parquet
 datasets/processed/*.parquet
 datasets/processed/*.csv
 datasets/processed/*.pkl
-saved_models/**/*.pkl
-saved_models/**/*.joblib
-saved_models/**/*.pt
-saved_models/**/*.pth
-saved_models/**/*.json
 reports/*.pdf
 reports/*.csv
 *.db
