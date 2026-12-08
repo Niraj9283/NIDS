@@ -12,27 +12,30 @@ interface AuthContextValue {
   isAnalystOrAdmin: boolean
 }
 
+const DEFAULT_OPERATOR: User = {
+  id: 1,
+  username: 'operator',
+  email: 'operator@sentinelx.local',
+  full_name: 'SOC Operator',
+  role: 'ADMIN',
+  is_active: true,
+  created_at: new Date().toISOString(),
+}
+
 const AuthContext = createContext<AuthContextValue | undefined>(undefined)
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const [user, setUser] = useState<User | null>(null)
-  const [loading, setLoading] = useState(true)
+  const [user, setUser] = useState<User | null>(DEFAULT_OPERATOR)
+  const [loading] = useState(false)
 
   const bootstrapAuth = useCallback(async () => {
-    const token = localStorage.getItem(TOKEN_STORAGE_KEY)
-    if (!token) {
-      setLoading(false)
-      return
-    }
     try {
       const res = await api.get<User>('/api/auth/me')
       setUser(res.data)
     } catch {
       localStorage.removeItem(TOKEN_STORAGE_KEY)
       localStorage.removeItem(REFRESH_STORAGE_KEY)
-      setUser(null)
-    } finally {
-      setLoading(false)
+      setUser(DEFAULT_OPERATOR)
     }
   }, [])
 
@@ -62,7 +65,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     } finally {
       localStorage.removeItem(TOKEN_STORAGE_KEY)
       localStorage.removeItem(REFRESH_STORAGE_KEY)
-      setUser(null)
+      setUser(DEFAULT_OPERATOR)
     }
   }
 

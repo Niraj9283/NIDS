@@ -14,7 +14,6 @@ import {
   HelpCircle,
   LayoutDashboard,
   ListFilter,
-  LogOut,
   Network,
   Radar,
   Settings,
@@ -91,7 +90,7 @@ export const AppSidebar: React.FC<{
   mobileOpen: boolean
   onCloseMobile: () => void
 }> = ({ collapsed, onToggleCollapse, mobileOpen, onCloseMobile }) => {
-  const { user, logout } = useAuth()
+  const { user } = useAuth()
   const initials = (user?.full_name || user?.username || 'OP')
     .split(/\s+/)
     .map((p) => p[0])
@@ -199,35 +198,27 @@ export const AppSidebar: React.FC<{
         {/* Bottom User Profile */}
         <div className="p-3 border-t border-[#232732] bg-[#0B0C0F]/50">
           {!collapsed ? (
-            <div className="space-y-2.5">
-              <div className="flex items-center gap-2.5">
-                <div className="w-7 h-7 rounded-full bg-[#1C2028] border border-[#2F3543] flex items-center justify-center text-[11px] font-semibold text-[#ECEEF2] shrink-0">
-                  {initials}
-                </div>
-                <div className="min-w-0 flex-1">
-                  <div className="text-[12px] font-medium text-[#ECEEF2] truncate">{user?.full_name}</div>
-                  <div className="text-[11px] text-[#6B7280] truncate">@{user?.username}</div>
-                </div>
-                <span className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-[#1C2028] border border-[#2F3543] text-[#9CA3AF] shrink-0">
-                  {user?.role}
-                </span>
+            <div className="flex items-center gap-2.5">
+              <div className="w-7 h-7 rounded-full bg-[#1C2028] border border-[#2F3543] flex items-center justify-center text-[11px] font-semibold text-[#ECEEF2] shrink-0">
+                {initials}
               </div>
-              <button
-                onClick={logout}
-                className="w-full flex items-center justify-center gap-2 px-3 py-1.5 rounded-md text-[12px] font-medium text-[#9CA3AF] hover:text-[#ECEEF2] bg-[#15181E] hover:bg-[#1C2028] border border-[#232732] transition-colors duration-150"
-              >
-                <LogOut className="w-3.5 h-3.5" />
-                Sign Out
-              </button>
+              <div className="min-w-0 flex-1">
+                <div className="text-[12px] font-medium text-[#ECEEF2] truncate">{user?.full_name}</div>
+                <div className="text-[11px] text-[#6B7280] truncate">@{user?.username}</div>
+              </div>
+              <span className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-[#1C2028] border border-[#2F3543] text-[#9CA3AF] shrink-0">
+                {user?.role}
+              </span>
             </div>
           ) : (
-            <button
-              onClick={logout}
-              title={`Sign Out (@${user?.username})`}
-              className="w-full flex items-center justify-center p-2 rounded-md text-[#9CA3AF] hover:text-[#ECEEF2] hover:bg-[#1C2028]"
+            <div
+              title={`${user?.full_name} (@${user?.username})`}
+              className="w-full flex items-center justify-center"
             >
-              <LogOut className="w-4 h-4" />
-            </button>
+              <div className="w-7 h-7 rounded-full bg-[#1C2028] border border-[#2F3543] flex items-center justify-center text-[11px] font-semibold text-[#ECEEF2]">
+                {initials}
+              </div>
+            </div>
           )}
         </div>
       </aside>

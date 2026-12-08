@@ -13,7 +13,7 @@ export const TopNavigation: React.FC<{
   onOpenMobileMenu: () => void
   wsConnected: boolean
 }> = ({ onOpenMobileMenu, wsConnected }) => {
-  const { user, logout } = useAuth()
+  const { user } = useAuth()
   const location = useLocation()
   const navigate = useNavigate()
   const [searchQuery, setSearchQuery] = useState('')
@@ -154,15 +154,6 @@ export const TopNavigation: React.FC<{
                 className="w-full text-left px-2.5 py-1.5 rounded-md text-[#9CA3AF] hover:text-[#ECEEF2] hover:bg-[#1C2028] mt-1"
               >
                 System Settings
-              </button>
-              <button
-                onClick={() => {
-                  setProfileOpen(false)
-                  logout()
-                }}
-                className="w-full text-left px-2.5 py-1.5 rounded-md text-[#FDA4AF] hover:bg-[#F43F5E]/10"
-              >
-                Sign Out
               </button>
             </div>
           )}

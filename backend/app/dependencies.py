@@ -7,13 +7,43 @@ from typing import Callable, Iterable
 import jwt
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from backend.app.config import get_settings
 from backend.app.database.connection import get_db
 from backend.app.database.models import User
-from backend.app.middleware.security import decode_token
+from backend.app.middleware.security import decode_token, hash_password
 
 bearer_scheme = HTTPBearer(auto_error=False)
+
+
+def _get_or_create_default_operator(db: Session) -> User:
+    user = db.query(User).filter(User.username == "operator").first()
+    if user is None:
+        user = db.query(User).order_by(User.id.asc()).first()
+    if user is not None:
+        return user
+
+    operator = User(
+        username="operator",
+        email="operator@sentinelx.local",
+        full_name="SOC Operator",
+        password_hash=hash_password("SentinelX-Local-Operator-Only!"),
+        role="ADMIN",
+        is_active=True,
+    )
+    try:
+        db.add(operator)
+        db.commit()
+        db.refresh(operator)
+        return operator
+    except IntegrityError:
+        db.rollback()
+        existing = db.query(User).order_by(User.id.asc()).first()
+        if existing is not None:
+            return existing
+        raise
 
 
 def get_current_user(
@@ -21,6 +51,8 @@ def get_current_user(
     db: Session = Depends(get_db),
 ) -> User:
     if credentials is None or not credentials.credentials:
+        if not get_settings().AUTH_REQUIRED:
+            return _get_or_create_default_operator(db)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Authentication credentials required.",

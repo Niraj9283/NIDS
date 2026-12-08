@@ -1,11 +1,9 @@
 import React from 'react'
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { AuthProvider, useAuth } from './context/AuthContext'
+import { AuthProvider } from './context/AuthContext'
 import { ToastProvider } from './components/common/ToastContext'
 import { AppLayout } from './components/layout/AppLayout'
-import { Login } from './pages/Login'
-import { Register } from './pages/Register'
 import { Dashboard } from './pages/Dashboard'
 import { LiveMonitoring } from './pages/LiveMonitoring'
 import { NetworkFlows } from './pages/NetworkFlows'
@@ -33,35 +31,15 @@ const queryClient = new QueryClient({
   },
 })
 
-const ProtectedRoute: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { user, loading } = useAuth()
-  if (loading) {
-    return (
-      <div className="min-h-screen bg-[#0B0C0F] flex items-center justify-center text-[13px] text-[#9CA3AF]">
-        Verifying session...
-      </div>
-    )
-  }
-  if (!user) return <Navigate to="/login" replace />
-  return <>{children}</>
-}
-
 export const App: React.FC = () => (
   <QueryClientProvider client={queryClient}>
     <ToastProvider>
       <AuthProvider>
         <BrowserRouter>
           <Routes>
-            <Route path="/login" element={<Login />} />
-            <Route path="/register" element={<Register />} />
-            <Route
-              path="/"
-              element={
-                <ProtectedRoute>
-                  <AppLayout />
-                </ProtectedRoute>
-              }
-            >
+            <Route path="/login" element={<Navigate to="/" replace />} />
+            <Route path="/register" element={<Navigate to="/" replace />} />
+            <Route path="/" element={<AppLayout />}>
               <Route index element={<Dashboard />} />
               <Route path="monitoring" element={<LiveMonitoring />} />
               <Route path="flows" element={<NetworkFlows />} />

@@ -28,6 +28,7 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 
     monkeypatch.setenv("DATABASE_URL", f"sqlite:///{db_file.as_posix()}")
     monkeypatch.setenv("REPORTS_DIR", str(reports_dir))
+    monkeypatch.setenv("AUTH_REQUIRED", "true")
 
     from backend.app.config import get_settings
 

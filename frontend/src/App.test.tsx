@@ -3,7 +3,7 @@ import { render, screen, fireEvent } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { Activity } from 'lucide-react'
-import { Login } from './pages/Login'
+import { Dashboard } from './pages/Dashboard'
 import { EmptyState, ErrorBanner } from './components/common/EmptyState'
 import { MetricCard } from './components/common/MetricCard'
 import { PageHeader } from './components/common/PageHeader'
@@ -12,21 +12,18 @@ import { AppSidebar, NAV_GROUPS } from './components/layout/AppSidebar'
 import { AuthProvider } from './context/AuthContext'
 
 describe('SentinelX Frontend Core Components', () => {
-  it('renders Login page with email and password inputs', () => {
-    const qc = new QueryClient()
+  it('renders Dashboard directly without requiring login', () => {
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     render(
       <QueryClientProvider client={qc}>
         <AuthProvider>
           <MemoryRouter>
-            <Login />
+            <Dashboard />
           </MemoryRouter>
         </AuthProvider>
       </QueryClientProvider>
     )
-    expect(screen.getByText('SentinelX SOC')).toBeTruthy()
-    expect(screen.getByPlaceholderText('operator@sentinelx.io')).toBeTruthy()
-    expect(screen.getByPlaceholderText('••••••••')).toBeTruthy()
-    expect(screen.getByRole('button', { name: /sign in/i })).toBeTruthy()
+    expect(screen.getByText('Security Operations Center')).toBeTruthy()
   })
 
   it('renders EmptyState and ErrorBanner components', () => {

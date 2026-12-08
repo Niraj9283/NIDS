@@ -107,3 +107,18 @@ def test_register_login_refresh_and_rbac(client):
     )
     assert promote.status_code == 200
     assert promote.json()["role"] == "SECURITY_ANALYST"
+
+
+def test_direct_operator_mode_without_login(client, monkeypatch):
+    monkeypatch.setenv("AUTH_REQUIRED", "false")
+    from backend.app.config import get_settings
+
+    get_settings.cache_clear()
+    me = client.get("/api/auth/me")
+    assert me.status_code == 200
+    assert me.json()["username"] == "operator"
+    assert me.json()["role"] == "ADMIN"
+
+    ov = client.get("/api/dashboard/overview")
+    assert ov.status_code == 200
+    assert "total_network_flows" in ov.json()

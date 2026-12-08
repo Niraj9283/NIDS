@@ -25,6 +25,7 @@ class Settings(BaseSettings):
     APP_NAME: str = "SentinelX"
     APP_ENV: str = "development"
     DEBUG: bool = False
+    AUTH_REQUIRED: bool = False
 
     # Security / JWT (development default generated dynamically if env unset; set SECRET_KEY in production)
     SECRET_KEY: str = "sentinelx-dev-only-secret-change-in-production-64chars-min"
