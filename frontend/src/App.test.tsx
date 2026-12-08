@@ -12,7 +12,7 @@ import { AppSidebar, NAV_GROUPS } from './components/layout/AppSidebar'
 import { AuthProvider } from './context/AuthContext'
 
 describe('SentinelX Frontend Core Components', () => {
-  it('renders Login page with username and password inputs', () => {
+  it('renders Login page with email and password inputs', () => {
     const qc = new QueryClient()
     render(
       <QueryClientProvider client={qc}>
@@ -24,6 +24,8 @@ describe('SentinelX Frontend Core Components', () => {
       </QueryClientProvider>
     )
     expect(screen.getByText('SentinelX SOC')).toBeTruthy()
+    expect(screen.getByPlaceholderText('operator@sentinelx.io')).toBeTruthy()
+    expect(screen.getByPlaceholderText('••••••••')).toBeTruthy()
     expect(screen.getByRole('button', { name: /sign in/i })).toBeTruthy()
   })
 

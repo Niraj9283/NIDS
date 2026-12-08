@@ -5,7 +5,7 @@ import type { AuthResponse, User } from '../types'
 interface AuthContextValue {
   user: User | null
   loading: boolean
-  login: (username: string, password: string) => Promise<void>
+  login: (email: string, password: string) => Promise<void>
   register: (payload: { username: string; email: string; full_name: string; password: string }) => Promise<void>
   logout: () => Promise<void>
   isAdmin: boolean
@@ -40,8 +40,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     bootstrapAuth()
   }, [bootstrapAuth])
 
-  const login = async (username: string, password: string) => {
-    const res = await api.post<AuthResponse>('/api/auth/login', { username, password })
+  const login = async (email: string, password: string) => {
+    const res = await api.post<AuthResponse>('/api/auth/login', { email: email.trim(), password })
     localStorage.setItem(TOKEN_STORAGE_KEY, res.data.access_token)
     localStorage.setItem(REFRESH_STORAGE_KEY, res.data.refresh_token)
     setUser(res.data.user)

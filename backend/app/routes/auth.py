@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 
 import jwt
 from fastapi import APIRouter, Depends, HTTPException, status
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from backend.app.config import get_settings
@@ -24,9 +25,14 @@ router = APIRouter(prefix="/api/auth", tags=["Authentication"])
 
 @router.post("/register", response_model=schemas.TokenResponse, status_code=status.HTTP_201_CREATED)
 def register(payload: schemas.UserRegisterRequest, db: Session = Depends(get_db)):
+    normalized_email = str(payload.email).strip().lower()
+    normalized_username = payload.username.strip()
     existing = (
         db.query(models.User)
-        .filter((models.User.username == payload.username) | (models.User.email == payload.email))
+        .filter(
+            (models.User.username == normalized_username)
+            | (func.lower(models.User.email) == normalized_email)
+        )
         .first()
     )
     if existing is not None:
@@ -41,9 +47,9 @@ def register(payload: schemas.UserRegisterRequest, db: Session = Depends(get_db)
     assigned_role = "ADMIN" if user_count == 0 else "VIEWER"
 
     user = models.User(
-        username=payload.username,
-        email=payload.email,
-        full_name=payload.full_name,
+        username=normalized_username,
+        email=normalized_email,
+        full_name=payload.full_name.strip(),
         password_hash=hash_password(payload.password),
         role=assigned_role,
         is_active=True,
@@ -67,11 +73,24 @@ def register(payload: schemas.UserRegisterRequest, db: Session = Depends(get_db)
 
 @router.post("/login", response_model=schemas.TokenResponse)
 def login(payload: schemas.UserLoginRequest, db: Session = Depends(get_db)):
-    user = db.query(models.User).filter(models.User.username == payload.username).first()
+    user = None
+    if payload.email:
+        normalized_email = str(payload.email).strip().lower()
+        user = db.query(models.User).filter(func.lower(models.User.email) == normalized_email).first()
+    elif payload.username:
+        ident = payload.username.strip()
+        user = (
+            db.query(models.User)
+            .filter(
+                (models.User.username == ident)
+                | (func.lower(models.User.email) == ident.lower())
+            )
+            .first()
+        )
     if user is None or not verify_password(payload.password, user.password_hash):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid username or password.",
+            detail="Invalid email or password.",
         )
     if not user.is_active:
         raise HTTPException(

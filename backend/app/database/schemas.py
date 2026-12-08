@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 
-from pydantic import BaseModel, EmailStr, Field, field_validator
+from pydantic import BaseModel, EmailStr, Field, field_validator, model_validator
 
 
 # --- Auth ---
@@ -24,8 +24,15 @@ class UserRegisterRequest(BaseModel):
 
 
 class UserLoginRequest(BaseModel):
-    username: str
+    email: Optional[EmailStr] = None
+    username: Optional[str] = None
     password: str
+
+    @model_validator(mode="after")
+    def require_email_or_username(self) -> "UserLoginRequest":
+        if not (self.email and self.email.strip()) and not (self.username and self.username.strip()):
+            raise ValueError("Email or username is required.")
+        return self
 
 
 class RefreshTokenRequest(BaseModel):

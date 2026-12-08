@@ -58,13 +58,20 @@ def test_register_login_refresh_and_rbac(client):
     )
     assert dup.status_code == 409
 
-    # Login succeeds and returns valid JWT
+    # Login succeeds with email (case-insensitive) and returns valid JWT
     login_res = client.post(
         "/api/auth/login",
-        json={"username": "socadmin", "password": "AdminPassword123"},
+        json={"email": "Admin@Example.com", "password": "AdminPassword123"},
     )
     assert login_res.status_code == 200
     assert "access_token" in login_res.json()
+
+    # Legacy username login also works
+    legacy_login_res = client.post(
+        "/api/auth/login",
+        json={"username": "socadmin", "password": "AdminPassword123"},
+    )
+    assert legacy_login_res.status_code == 200
 
     # /me requires auth
     assert client.get("/api/auth/me").status_code == 401

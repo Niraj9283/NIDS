@@ -1,6 +1,6 @@
 import React, { useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
-import { Lock, ShieldAlert, User } from 'lucide-react'
+import { Lock, Mail, ShieldAlert } from 'lucide-react'
 import { useAuth } from '../context/AuthContext'
 import { extractErrorMessage } from '../services/api'
 import { ErrorBanner } from '../components/common/EmptyState'
@@ -8,7 +8,7 @@ import { ErrorBanner } from '../components/common/EmptyState'
 export const Login: React.FC = () => {
   const { login } = useAuth()
   const navigate = useNavigate()
-  const [username, setUsername] = useState('')
+  const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
@@ -18,10 +18,10 @@ export const Login: React.FC = () => {
     setError(null)
     setSubmitting(true)
     try {
-      await login(username, password)
+      await login(email, password)
       navigate('/', { replace: true })
     } catch (err) {
-      setError(extractErrorMessage(err, 'Invalid username or password.'))
+      setError(extractErrorMessage(err, 'Invalid email or password.'))
     } finally {
       setSubmitting(false)
     }
@@ -93,16 +93,17 @@ export const Login: React.FC = () => {
 
           <form onSubmit={handleSubmit} className="space-y-4">
             <div>
-              <label className="block text-[12px] font-medium text-[#9CA3AF] mb-1.5">Username</label>
+              <label className="block text-[12px] font-medium text-[#9CA3AF] mb-1.5">Email</label>
               <div className="relative">
-                <User className="w-4 h-4 text-[#6B7280] absolute left-3 top-1/2 -translate-y-1/2" />
+                <Mail className="w-4 h-4 text-[#6B7280] absolute left-3 top-1/2 -translate-y-1/2" />
                 <input
-                  type="text"
+                  type="email"
                   required
-                  value={username}
-                  onChange={(e) => setUsername(e.target.value)}
+                  autoComplete="email"
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
                   className="soc-input w-full pl-9"
-                  placeholder="operator"
+                  placeholder="operator@sentinelx.io"
                 />
               </div>
             </div>
