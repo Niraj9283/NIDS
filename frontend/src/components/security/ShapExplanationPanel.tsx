@@ -44,6 +44,9 @@ export const ShapExplanationPanel: React.FC<{ explanation?: DetectionExplanation
                 <div className="flex justify-between items-center text-[12px] gap-2">
                   <span className="text-[#ECEEF2] font-mono truncate">{item.feature}</span>
                   <div className="flex items-center gap-2 shrink-0">
+                    {item.feature_value !== undefined && item.feature_value !== null && (
+                      <span className="text-[11px] text-[#9CA3AF] font-mono">val={String(item.feature_value)}</span>
+                    )}
                     <span className="text-[11px] text-[#6B7280] font-mono">z={item.scaled_value.toFixed(2)}</span>
                     <span className={isPos ? 'text-[#FDA4AF] font-mono font-semibold' : 'text-[#6EE7B7] font-mono font-semibold'}>
                       {item.shap_value >= 0 ? '+' : ''}
@@ -60,6 +63,12 @@ export const ShapExplanationPanel: React.FC<{ explanation?: DetectionExplanation
               </div>
             )
           })}
+        </div>
+      )}
+
+      {explanation.limitations && (
+        <div className="text-[11px] text-[#6B7280] bg-[#0B0C0F] px-3 py-2 rounded border border-[#232732]">
+          Limitation ({explanation.explanation_method || 'shap'}): {explanation.limitations}
         </div>
       )}
     </div>

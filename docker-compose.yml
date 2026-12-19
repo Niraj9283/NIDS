@@ -47,6 +47,7 @@ services:
       - ./saved_models:/app/saved_models
       - ./reports:/app/reports
       - ./datasets:/app/datasets
+      - ./logs:/app/logs
     depends_on:
       postgres:
         condition: service_healthy

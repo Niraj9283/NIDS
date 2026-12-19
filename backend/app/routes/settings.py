@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from backend.app.config import get_settings
 from backend.app.database import models, repositories, schemas
 from backend.app.database.connection import get_db
-from backend.app.dependencies import require_admin, require_any_authenticated
+from backend.app.dependencies import require_super_admin
 from backend.app.routes.prevention import ip_blocker_service
 from backend.app.services.model_manager import model_manager
 from backend.app.services.threat_intelligence import threat_intel_service
@@ -22,7 +22,7 @@ router = APIRouter(prefix="/api/settings", tags=["Settings"])
 
 @router.get("")
 def get_system_settings(
-    _user: models.User = Depends(require_any_authenticated),
+    _user: models.User = Depends(require_super_admin),
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
     settings = get_settings()
@@ -60,7 +60,7 @@ def get_system_settings(
 @router.patch("")
 def update_system_settings(
     payload: schemas.SettingsUpdateRequest,
-    admin: models.User = Depends(require_admin),
+    admin: models.User = Depends(require_super_admin),
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
     settings = get_settings()

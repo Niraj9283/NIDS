@@ -1,6 +1,6 @@
 import React, { useCallback, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Activity, Cpu, Gauge, Pause, Play, Square, Waves } from 'lucide-react'
+import { Activity, Cpu, FileUp, Gauge, Pause, Play, RefreshCw, Square, Waves } from 'lucide-react'
 import {
   Area,
   AreaChart,
@@ -21,7 +21,7 @@ import { ChartContainer } from '../components/charts/ChartContainer'
 import { EmptyState, ErrorBanner } from '../components/common/EmptyState'
 import { LiveStatusIndicator, PredictionBadge, SeverityBadge } from '../components/common/SeverityBadge'
 import { DataTable } from '../components/tables/DataTable'
-import type { DetectionRecord, MonitoringStatus, NetworkInterfaceInfo } from '../types'
+import type { ActiveFlowItem, DetectionRecord, MonitoringStatus, NetworkInterfaceInfo } from '../types'
 
 interface LiveTick {
   time: string
@@ -30,11 +30,15 @@ interface LiveTick {
 }
 
 export const LiveMonitoring: React.FC = () => {
-  const { isAdmin } = useAuth()
+  const { isSecurityAdmin: isAdmin } = useAuth()
   const { notify } = useToast()
   const queryClient = useQueryClient()
   const [selectedIface, setSelectedIface] = useState('')
+  const [bpfFilter, setBpfFilter] = useState('')
   const [useSampleMode, setUseSampleMode] = useState(false)
+  const [pcapFile, setPcapFile] = useState<File | null>(null)
+  const [replaySpeed, setReplaySpeed] = useState('1')
+  const [uploadingPcap, setUploadingPcap] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [liveEvents, setLiveEvents] = useState<DetectionRecord[]>([])
   const [ticks, setTicks] = useState<LiveTick[]>([])
@@ -42,7 +46,18 @@ export const LiveMonitoring: React.FC = () => {
   const interfacesQ = useQuery({
     queryKey: ['monitoring-interfaces'],
     queryFn: async () =>
-      (await api.get<{ interfaces: NetworkInterfaceInfo[] }>('/api/monitoring/interfaces')).data.interfaces,
+      (
+        await api.get<{
+          interfaces: NetworkInterfaceInfo[]
+          environment?: { capture_ready: boolean; reason?: string | null }
+        }>('/api/monitoring/interfaces')
+      ).data,
+  })
+
+  const activeFlowsQ = useQuery({
+    queryKey: ['monitoring-active-flows'],
+    queryFn: async () => (await api.get<{ items: ActiveFlowItem[] }>('/api/monitoring/active-flows')).data.items,
+    refetchInterval: 3000,
   })
 
   const statusQ = useQuery({
@@ -76,30 +91,75 @@ export const LiveMonitoring: React.FC = () => {
 
   const { connected } = useWebSocket('monitoring', handleWsEvent, true)
 
-  const runControl = async (action: 'start' | 'pause' | 'resume' | 'stop') => {
+  const runControl = async (action: 'start' | 'pause' | 'resume' | 'stop' | 'switch') => {
     setError(null)
     try {
       if (action === 'start') {
-        const iface = selectedIface || interfacesQ.data?.[0]?.name || ''
+        const iface = selectedIface || interfacesQ.data?.interfaces?.[0]?.name || ''
         await api.post('/api/monitoring/start', {
           interface: useSampleMode ? 'SAMPLE_DATASET_REPLAY' : iface,
           use_sample_mode: useSampleMode,
+          bpf_filter: useSampleMode ? null : bpfFilter.trim() || null,
         })
-        notify({ type: 'success', title: 'Monitoring Started', message: useSampleMode ? 'Development sample replay active' : `Capturing on ${iface}` })
+        notify({
+          type: 'success',
+          title: 'Monitoring Started',
+          message: useSampleMode ? 'Synthetic demonstration active' : `Capturing on ${iface}`,
+        })
+      } else if (action === 'switch') {
+        const iface = selectedIface || interfacesQ.data?.interfaces?.[0]?.name || ''
+        await api.post('/api/monitoring/switch-interface', {
+          interface: iface,
+          bpf_filter: bpfFilter.trim() || null,
+        })
+        notify({ type: 'info', title: 'Interface Switched', message: iface })
       } else {
         await api.post(`/api/monitoring/${action}`)
         notify({ type: 'info', title: `Monitoring ${action.toUpperCase()}` })
       }
       queryClient.invalidateQueries({ queryKey: ['monitoring-status'] })
+      queryClient.invalidateQueries({ queryKey: ['monitoring-active-flows'] })
       queryClient.invalidateQueries({ queryKey: ['topbar-monitoring-status'] })
     } catch (err) {
       setError(extractErrorMessage(err, `Failed to ${action} monitoring`))
     }
   }
 
+  const startPcapReplay = async () => {
+    if (!pcapFile) {
+      setError('Select a .pcap or .pcapng file first.')
+      return
+    }
+    setError(null)
+    setUploadingPcap(true)
+    try {
+      const form = new FormData()
+      form.append('file', pcapFile)
+      await api.post(`/api/monitoring/replay-pcap?speed_multiplier=${replaySpeed}`, form, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+      })
+      notify({ type: 'success', title: 'PCAP Replay Started', message: pcapFile.name })
+      queryClient.invalidateQueries({ queryKey: ['monitoring-status'] })
+    } catch (err) {
+      setError(extractErrorMessage(err, 'Failed to start PCAP replay'))
+    } finally {
+      setUploadingPcap(false)
+    }
+  }
+
   const st = statusQ.data
   const health = st?.capture_health
-  const selectedInfo = (interfacesQ.data || []).find((i) => i.name === selectedIface)
+  const ifaceList = interfacesQ.data?.interfaces || []
+  const envInfo = interfacesQ.data?.environment
+  const selectedInfo = ifaceList.find((i) => i.name === selectedIface)
+  const modeLabel =
+    st?.data_source === 'LIVE_CAPTURE'
+      ? 'LIVE CAPTURE'
+      : st?.data_source === 'PCAP_REPLAY'
+      ? 'PCAP REPLAY'
+      : st?.data_source === 'SYNTHETIC_DEMO'
+      ? 'SYNTHETIC DEMONSTRATION'
+      : 'IDLE'
 
   return (
     <div className="space-y-5">
@@ -109,18 +169,37 @@ export const LiveMonitoring: React.FC = () => {
         meta={
           st && (
             <div className="flex items-center gap-2">
+              <span
+                className={`px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${
+                  modeLabel === 'LIVE CAPTURE'
+                    ? 'bg-[#2DD4BF]/15 border-[#2DD4BF]/40 text-[#2DD4BF]'
+                    : modeLabel === 'PCAP REPLAY'
+                    ? 'bg-[#5E6AD2]/15 border-[#5E6AD2]/40 text-[#7C86E8]'
+                    : modeLabel === 'SYNTHETIC DEMONSTRATION'
+                    ? 'bg-[#FBBF24]/15 border-[#FBBF24]/40 text-[#FCD34D]'
+                    : 'bg-[#15181E] border-[#232732] text-[#9CA3AF]'
+                }`}
+              >
+                {modeLabel}
+              </span>
               <LiveStatusIndicator status={st.status} mode={st.mode} />
               <span className="text-[11px] text-[#6B7280]">
-                Stream: {connected ? 'Connected' : 'Reconnecting'}
+                Health: {health?.health || 'IDLE'} | Stream: {connected ? 'Connected' : 'Reconnecting'}
               </span>
             </div>
           )
         }
       />
 
+      {envInfo && !envInfo.capture_ready && envInfo.reason && (
+        <div className="bg-[#15181E] border border-[#2F3543] text-[#9CA3AF] px-4 py-2.5 rounded-lg text-[12px]">
+          <span className="font-semibold text-[#FCD34D]">Live Capture Prerequisite:</span> {envInfo.reason} PCAP Replay works without capture privileges.
+        </div>
+      )}
+
       {st?.is_synthetic_sample && (
         <div className="bg-[#FBBF24]/10 border border-[#FBBF24]/30 text-[#FCD34D] px-4 py-2.5 rounded-lg text-[12px]">
-          Development Sample Replay Mode is active. Events shown below originate from synthetic sample flows and are explicitly tagged as sample traffic.
+          SYNTHETIC DEMONSTRATION Mode is active. Events shown below originate from synthetic sample flows and are never mixed with live telemetry.
         </div>
       )}
 
@@ -135,24 +214,40 @@ export const LiveMonitoring: React.FC = () => {
             <select
               value={selectedIface}
               onChange={(e) => setSelectedIface(e.target.value)}
-              disabled={st?.status === 'RUNNING' || st?.status === 'PAUSED' || useSampleMode}
+              disabled={useSampleMode}
               className="soc-input w-full"
             >
-              <option value="">Select authorized network interface...</option>
-              {(interfacesQ.data || []).map((iface) => (
+              <option value="">Select network interface...</option>
+              {ifaceList.map((iface) => (
                 <option key={iface.name} value={iface.name}>
-                  {iface.name} {iface.ipv4 ? `(${iface.ipv4})` : ''} {iface.is_up ? '[UP]' : '[DOWN]'}
+                  {iface.name} {iface.ipv4 ? `(${iface.ipv4})` : ''} [{iface.status || (iface.is_up ? 'UP' : 'DOWN')}] {iface.capture_available ? '' : '• Restricted'}
                 </option>
               ))}
             </select>
             {selectedInfo && (
-              <div className="text-[11px] text-[#6B7280] mt-1 font-mono">
-                IP: {selectedInfo.ipv4 || 'N/A'} | MAC: {selectedInfo.mac || 'N/A'} | Speed: {selectedInfo.speed_mbps} Mbps
+              <div className="text-[11px] text-[#6B7280] mt-1 font-mono space-y-0.5">
+                <div>
+                  IPv4: {selectedInfo.ipv4 || 'N/A'} | IPv6: {selectedInfo.ipv6 || 'N/A'} | MAC: {selectedInfo.mac || 'N/A'}
+                </div>
+                <div>
+                  Permissions: {selectedInfo.capture_permissions || 'UNKNOWN'} | Speed: {selectedInfo.speed_mbps} Mbps
+                </div>
               </div>
             )}
           </div>
 
-          <div className="lg:col-span-4 pb-1">
+          <div className="lg:col-span-4 space-y-2">
+            <div>
+              <label className="block text-[12px] font-medium text-[#9CA3AF] mb-1">BPF Capture Filter (optional)</label>
+              <input
+                type="text"
+                value={bpfFilter}
+                onChange={(e) => setBpfFilter(e.target.value)}
+                disabled={useSampleMode}
+                placeholder="e.g. tcp port 443 or udp port 53"
+                className="soc-input w-full font-mono text-[12px]"
+              />
+            </div>
             <label className="flex items-center gap-2 text-[12px] text-[#9CA3AF] cursor-pointer">
               <input
                 type="checkbox"
@@ -161,7 +256,7 @@ export const LiveMonitoring: React.FC = () => {
                 disabled={st?.status === 'RUNNING' || st?.status === 'PAUSED'}
                 className="rounded border-[#2F3543] bg-[#0B0C0F]"
               />
-              <span>Use Development Sample Replay Mode (synthetic test traffic)</span>
+              <span>Synthetic Demonstration Mode (sample CSV replay)</span>
             </label>
           </div>
 
@@ -175,6 +270,11 @@ export const LiveMonitoring: React.FC = () => {
                 >
                   <Play className="w-3.5 h-3.5" /> Start
                 </button>
+                {st?.status === 'RUNNING' && st?.mode === 'LIVE' && selectedIface && selectedIface !== st.interface && (
+                  <button onClick={() => runControl('switch')} className="soc-btn-secondary">
+                    <RefreshCw className="w-3.5 h-3.5" /> Switch NIC
+                  </button>
+                )}
                 {st?.status === 'RUNNING' && (
                   <button onClick={() => runControl('pause')} className="soc-btn-secondary">
                     <Pause className="w-3.5 h-3.5" /> Pause
@@ -194,10 +294,48 @@ export const LiveMonitoring: React.FC = () => {
                 </button>
               </>
             ) : (
-              <span className="text-[12px] text-[#6B7280]">Admin privileges required to control packet capture.</span>
+              <span className="text-[12px] text-[#6B7280]">Security Admin privileges required to control capture.</span>
             )}
           </div>
         </div>
+
+        {/* PCAP Replay Controls */}
+        {isAdmin && (
+          <div className="pt-3 border-t border-[#232732] flex flex-wrap items-center justify-between gap-3 text-[12px]">
+            <div className="flex flex-wrap items-center gap-3">
+              <span className="font-medium text-[#ECEEF2]">PCAP / PCAPNG Replay:</span>
+              <input
+                type="file"
+                accept=".pcap,.pcapng"
+                onChange={(e) => setPcapFile(e.target.files?.[0] || null)}
+                className="text-[12px] text-[#9CA3AF]"
+              />
+              <select
+                value={replaySpeed}
+                onChange={(e) => setReplaySpeed(e.target.value)}
+                className="soc-input py-1 px-2 text-[12px]"
+              >
+                <option value="1">1x Speed</option>
+                <option value="5">5x Speed</option>
+                <option value="10">10x Speed</option>
+                <option value="0">Max Speed</option>
+              </select>
+              <button
+                onClick={startPcapReplay}
+                disabled={uploadingPcap || st?.status === 'RUNNING' || st?.status === 'PAUSED'}
+                className="soc-btn-secondary"
+              >
+                <FileUp className="w-3.5 h-3.5" />
+                {uploadingPcap ? 'Uploading...' : 'Replay PCAP'}
+              </button>
+            </div>
+            {st?.mode === 'PCAP_REPLAY' && st.replay && (
+              <div className="text-[11px] font-mono text-[#7C86E8]">
+                {st.replay.filename}: {st.replay.processed_packets}/{st.replay.total_packets} pkts ({st.replay.progress_pct}%)
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       {/* 6 Live Metrics */}
@@ -280,6 +418,33 @@ export const LiveMonitoring: React.FC = () => {
             />
           )}
         </div>
+      </div>
+      {/* Active Flow Table */}
+      <div className="soc-card p-4 space-y-3">
+        <div className="flex items-center justify-between">
+          <h2 className="text-[14px] font-semibold text-[#ECEEF2]">Active Bidirectional Flows</h2>
+          <span className="text-[11px] text-[#6B7280]">
+            Queue Util: {health?.queue_utilization_pct ?? 0}% | Evicted: {st?.evicted_flows ?? 0}
+          </span>
+        </div>
+        {(activeFlowsQ.data || []).length > 0 ? (
+          <DataTable
+            compact
+            rows={activeFlowsQ.data || []}
+            rowKey={(r, idx) => `${r.source_ip}-${r.destination_ip}-${r.source_port}-${r.destination_port}-${idx}`}
+            columns={[
+              { key: 'src', header: 'Source', render: (r) => <span className="font-mono text-[12px]">{r.source_ip}:{r.source_port}</span> },
+              { key: 'dst', header: 'Destination', render: (r) => <span className="font-mono text-[12px]">{r.destination_ip}:{r.destination_port}</span> },
+              { key: 'proto', header: 'Protocol', render: (r) => <span className="text-[12px]">{r.protocol}</span> },
+              { key: 'pkts', header: 'Packets', render: (r) => <span className="font-mono text-[12px]">{r.packet_count}</span> },
+              { key: 'bytes', header: 'Bytes', render: (r) => <span className="font-mono text-[12px]">{formatBytes(r.total_bytes)}</span> },
+              { key: 'dur', header: 'Duration', render: (r) => <span className="font-mono text-[12px]">{Math.round(r.duration_us / 1000)} ms</span> },
+              { key: 'retx', header: 'Retrans', render: (r) => <span className="font-mono text-[12px]">{r.retransmissions}</span> },
+            ]}
+          />
+        ) : (
+          <EmptyState title="No Active Flows" message="In-progress bidirectional flows will appear here during capture or PCAP replay." />
+        )}
       </div>
     </div>
   )

@@ -35,9 +35,78 @@ class User(Base):
     password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
     role: Mapped[str] = mapped_column(String(32), nullable=False, default="VIEWER", index=True)
     is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
+    is_verified: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    failed_login_attempts: Mapped[int] = mapped_column(Integer, nullable=False, default=0)
+    locked_until: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    password_changed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, onupdate=_utcnow, nullable=False)
     last_login_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+
+
+class UserSession(Base):
+    __tablename__ = "user_sessions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    session_id: Mapped[str] = mapped_column(String(64), unique=True, nullable=False, index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    ip_address: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    user_agent: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    is_revoked: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False, index=True)
+    revoked_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
+    last_activity_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
+
+
+class RefreshToken(Base):
+    __tablename__ = "refresh_tokens"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    session_id: Mapped[int] = mapped_column(ForeignKey("user_sessions.id", ondelete="CASCADE"), nullable=False, index=True)
+    jti: Mapped[str] = mapped_column(String(64), unique=True, nullable=False, index=True)
+    token_hash: Mapped[str] = mapped_column(String(128), unique=True, nullable=False, index=True)
+    is_revoked: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False, index=True)
+    revoked_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    replaced_by_jti: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
+
+
+class EmailVerificationToken(Base):
+    __tablename__ = "email_verification_tokens"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    token_hash: Mapped[str] = mapped_column(String(128), unique=True, nullable=False, index=True)
+    used_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
+
+
+class PasswordResetToken(Base):
+    __tablename__ = "password_reset_tokens"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    token_hash: Mapped[str] = mapped_column(String(128), unique=True, nullable=False, index=True)
+    used_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
+
+
+class LoginAttempt(Base):
+    __tablename__ = "login_attempts"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    identifier: Mapped[str] = mapped_column(String(255), nullable=False, index=True)
+    user_id: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
+    ip_address: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    user_agent: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    success: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
+    failure_reason: Mapped[Optional[str]] = mapped_column(String(128), nullable=True)
+    attempted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False, index=True)
 
 
 class MonitoringSession(Base):
@@ -151,6 +220,8 @@ class Incident(Base):
     affected_assets_json: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
     timeline_json: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
     resolution_summary: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    resolution_reason: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    version: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
     alert_count: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
     max_risk_score: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
     assigned_to_id: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id"), nullable=True)
@@ -327,13 +398,39 @@ class PreventionHistoryRecord(Base):
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
     ip_address: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
-    action: Mapped[str] = mapped_column(String(32), nullable=False)  # BLOCK / UNBLOCK / EXPIRE
+    action: Mapped[str] = mapped_column(String(32), nullable=False)  # BLOCK / UNBLOCK / EXPIRE / ROLLBACK / SIMULATE
     reason: Mapped[str] = mapped_column(String(255), nullable=False)
     adapter: Mapped[str] = mapped_column(String(32), nullable=False)
     ips_mode: Mapped[str] = mapped_column(String(40), nullable=False)
     simulated: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    outcome: Mapped[str] = mapped_column(String(24), default="SUCCESS", nullable=False)
+    verified: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     actor_user_id: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id"), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False, index=True)
+
+
+class PreventionRequest(Base):
+    __tablename__ = "prevention_requests"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    target_ip: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    incident_id: Mapped[Optional[int]] = mapped_column(ForeignKey("incidents.id"), nullable=True, index=True)
+    detection_evidence_json: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    threat_severity: Mapped[str] = mapped_column(String(24), nullable=False, default="HIGH")
+    model_confidence: Mapped[float] = mapped_column(Float, nullable=False, default=0.0)
+    proposed_action: Mapped[str] = mapped_column(String(32), nullable=False, default="BLOCK_IP")
+    reason: Mapped[str] = mapped_column(String(255), nullable=False)
+    duration_minutes: Mapped[int] = mapped_column(Integer, nullable=False, default=60)
+    expires_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    status: Mapped[str] = mapped_column(String(32), nullable=False, default="PENDING_APPROVAL", index=True)
+    requested_by_username: Mapped[str] = mapped_column(String(64), nullable=False, default="system")
+    approved_by_username: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    rejected_reason: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    execution_result_json: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    verified: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False, index=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, onupdate=_utcnow, nullable=False)
+    executed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
 class BehaviourBaseline(Base):
@@ -372,4 +469,68 @@ class AuditLog(Base):
     target_resource: Mapped[str] = mapped_column(String(128), nullable=False)
     outcome: Mapped[str] = mapped_column(String(24), nullable=False, default="SUCCESS")
     details_json: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    previous_hash: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    event_hash: Mapped[Optional[str]] = mapped_column(String(64), nullable=True, index=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False, index=True)
+
+
+class AuditCheckpoint(Base):
+    __tablename__ = "audit_checkpoints"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    last_audit_id: Mapped[int] = mapped_column(Integer, nullable=False)
+    last_event_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    signature_hmac: Mapped[str] = mapped_column(String(128), nullable=False)
+    created_by: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
+
+
+class DigitalEvidence(Base):
+    __tablename__ = "digital_evidence"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    incident_id: Mapped[int] = mapped_column(ForeignKey("incidents.id", ondelete="CASCADE"), nullable=False, index=True)
+    evidence_type: Mapped[str] = mapped_column(String(48), nullable=False, index=True)
+    title: Mapped[str] = mapped_column(String(200), nullable=False)
+    content_json: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    sha256_hash: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    collected_by_id: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id"), nullable=True)
+    collected_by_username: Mapped[str] = mapped_column(String(64), nullable=False, default="system")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
+
+
+class ThreatDiscoveryCluster(Base):
+    __tablename__ = "threat_discovery_clusters"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    cluster_code: Mapped[str] = mapped_column(String(32), unique=True, nullable=False, index=True)
+    algorithm: Mapped[str] = mapped_column(String(32), nullable=False, default="DBSCAN")
+    first_observed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_observed_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    flow_count: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
+    unique_source_ips_json: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    unique_destination_ips_json: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    common_protocols_json: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    novelty_score: Mapped[float] = mapped_column(Float, default=0.0, nullable=False, index=True)
+    anomaly_evidence_json: Mapped[dict] = mapped_column(JSON, nullable=False, default=dict)
+    related_alerts_json: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    flow_ids_json: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    visualization_json: Mapped[list] = mapped_column(JSON, nullable=False, default=list)
+    investigation_status: Mapped[str] = mapped_column(String(32), default="NEW", nullable=False, index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, onupdate=_utcnow, nullable=False)
+
+
+class AnalystDiscoveryFeedback(Base):
+    """Stores analyst labels separately from original model predictions without auto-retraining."""
+
+    __tablename__ = "analyst_discovery_feedback"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    cluster_id: Mapped[Optional[int]] = mapped_column(ForeignKey("threat_discovery_clusters.id", ondelete="CASCADE"), nullable=True, index=True)
+    intrusion_log_id: Mapped[Optional[int]] = mapped_column(ForeignKey("intrusion_logs.id", ondelete="CASCADE"), nullable=True, index=True)
+    analyst_id: Mapped[Optional[int]] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    analyst_username: Mapped[str] = mapped_column(String(64), nullable=False)
+    label: Mapped[str] = mapped_column(String(40), nullable=False, index=True)
+    notes: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)

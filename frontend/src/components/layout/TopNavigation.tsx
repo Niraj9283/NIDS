@@ -1,7 +1,7 @@
-import React, { useState } from 'react'
+import React, { useEffect, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
-import { Bell, ChevronRight, Menu, Search, User as UserIcon } from 'lucide-react'
+import { Bell, ChevronRight, Clock, LogOut, Menu, Palette, Search, User as UserIcon } from 'lucide-react'
 import { api } from '../../services/api'
 import { useAuth } from '../../context/AuthContext'
 import { LiveStatusIndicator } from '../common/SeverityBadge'
@@ -12,13 +12,23 @@ import type { MonitoringStatus } from '../../types'
 export const TopNavigation: React.FC<{
   onOpenMobileMenu: () => void
   wsConnected: boolean
-}> = ({ onOpenMobileMenu, wsConnected }) => {
+  wsStale?: boolean
+}> = ({ onOpenMobileMenu, wsConnected, wsStale = false }) => {
   const { user, logout } = useAuth()
   const location = useLocation()
   const navigate = useNavigate()
   const [searchQuery, setSearchQuery] = useState('')
   const [notifOpen, setNotifOpen] = useState(false)
   const [profileOpen, setProfileOpen] = useState(false)
+  const [compactTheme, setCompactTheme] = useState(false)
+  const [clockUtc, setClockUtc] = useState(() => new Date().toISOString().slice(11, 19) + ' UTC')
+
+  useEffect(() => {
+    const timer = window.setInterval(() => {
+      setClockUtc(new Date().toISOString().slice(11, 19) + ' UTC')
+    }, 1000)
+    return () => window.clearInterval(timer)
+  }, [])
 
   const monQ = useQuery({
     queryKey: ['topbar-monitoring-status'],
@@ -94,17 +104,47 @@ export const TopNavigation: React.FC<{
             status={monQ.data?.status || 'STOPPED'}
             mode={monQ.data?.mode}
           />
+          {monQ.data?.interface && (
+            <span
+              title="Active capture interface"
+              className="hidden lg:inline-flex items-center px-2 py-1 rounded bg-[#15181E] border border-[#232732] text-[11px] font-mono text-[#2DD4BF] max-w-[140px] truncate"
+            >
+              {monQ.data.interface}
+            </span>
+          )}
           <span
-            title={wsConnected ? 'WebSocket real-time stream connected' : 'WebSocket reconnecting'}
+            title={wsConnected ? 'WebSocket real-time stream connected' : 'WebSocket reconnecting with exponential backoff'}
             className={`hidden xl:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full border text-[11px] font-medium ${
-              wsConnected
+              wsConnected && !wsStale
                 ? 'bg-[#15181E] border-[#232732] text-[#9CA3AF]'
                 : 'bg-[#FBBF24]/10 border-[#FBBF24]/30 text-[#FCD34D]'
             }`}
           >
-            <span className={`w-1.5 h-1.5 rounded-full ${wsConnected ? 'bg-[#2DD4BF]' : 'bg-[#FBBF24]'}`} />
-            {wsConnected ? 'WS Live' : 'WS Syncing'}
+            <span className={`w-1.5 h-1.5 rounded-full ${wsConnected && !wsStale ? 'bg-[#2DD4BF]' : 'bg-[#FBBF24]'}`} />
+            {wsConnected && !wsStale ? 'WS Live' : wsStale ? 'Stale / Syncing' : 'WS Syncing'}
           </span>
+          <span
+            title="Current UTC SOC Clock"
+            className="hidden 2xl:inline-flex items-center gap-1 px-2 py-1 rounded bg-[#15181E] border border-[#232732] text-[11px] font-mono text-[#9CA3AF]"
+          >
+            <Clock className="w-3 h-3 text-[#6B7280]" />
+            {clockUtc}
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              setCompactTheme((prev) => {
+                const next = !prev
+                document.documentElement.dataset.socDensity = next ? 'compact' : 'standard'
+                return next
+              })
+            }}
+            title={compactTheme ? 'Switch to standard dark SOC contrast' : 'Switch to high-contrast compact SOC theme'}
+            aria-label="Theme settings"
+            className="p-1.5 rounded-md bg-[#15181E] border border-[#232732] hover:border-[#2F3543] text-[#9CA3AF] hover:text-[#ECEEF2] transition-colors"
+          >
+            <Palette className="w-4 h-4" />
+          </button>
         </div>
 
         {/* Notifications */}
@@ -149,19 +189,30 @@ export const TopNavigation: React.FC<{
               <button
                 onClick={() => {
                   setProfileOpen(false)
-                  navigate('/settings')
+                  navigate('/profile')
                 }}
                 className="w-full text-left px-2.5 py-1.5 rounded-md text-[#9CA3AF] hover:text-[#ECEEF2] hover:bg-[#1C2028] mt-1"
               >
-                System Settings
+                Profile &amp; Security
               </button>
               <button
                 onClick={() => {
                   setProfileOpen(false)
-                  logout()
+                  navigate('/settings')
                 }}
-                className="w-full text-left px-2.5 py-1.5 rounded-md text-[#FDA4AF] hover:bg-[#F43F5E]/10"
+                className="w-full text-left px-2.5 py-1.5 rounded-md text-[#9CA3AF] hover:text-[#ECEEF2] hover:bg-[#1C2028] mt-0.5"
               >
+                System Settings
+              </button>
+              <button
+                onClick={async () => {
+                  setProfileOpen(false)
+                  await logout()
+                  navigate('/login', { replace: true })
+                }}
+                className="w-full text-left px-2.5 py-1.5 rounded-md text-[#FDA4AF] hover:bg-[#F43F5E]/10 mt-0.5 flex items-center gap-2"
+              >
+                <LogOut className="w-3.5 h-3.5" />
                 Sign Out
               </button>
             </div>

@@ -70,9 +70,14 @@ export const Settings: React.FC = () => {
   }
 
   const updateUserRole = async (userId: number, role: string) => {
-    await api.patch(`/api/auth/users/${userId}`, { role })
-    notify({ type: 'info', title: 'Role Updated', message: `Assigned ${role}` })
-    queryClient.invalidateQueries({ queryKey: ['admin-users'] })
+    setError(null)
+    try {
+      await api.patch(`/api/auth/users/${userId}`, { role })
+      notify({ type: 'info', title: 'Role Updated', message: `Assigned ${role}` })
+      queryClient.invalidateQueries({ queryKey: ['admin-users'] })
+    } catch (err) {
+      setError(extractErrorMessage(err, 'Failed to update user role'))
+    }
   }
 
   return (
@@ -141,7 +146,8 @@ export const Settings: React.FC = () => {
                         onChange={(e) => updateUserRole(u.id, e.target.value)}
                         className="soc-input py-1 px-2 text-[12px]"
                       >
-                        <option value="ADMIN">ADMIN</option>
+                        <option value="SUPER_ADMIN">SUPER_ADMIN</option>
+                        <option value="SECURITY_ADMIN">SECURITY_ADMIN</option>
                         <option value="SECURITY_ANALYST">SECURITY_ANALYST</option>
                         <option value="VIEWER">VIEWER</option>
                       </select>

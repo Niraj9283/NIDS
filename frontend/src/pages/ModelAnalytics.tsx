@@ -6,6 +6,8 @@ import {
   BarChart,
   CartesianGrid,
   Legend,
+  Line,
+  LineChart,
   ResponsiveContainer,
   Tooltip,
   XAxis,
@@ -22,8 +24,22 @@ import { DistributionBarChart } from '../components/charts/TrafficCharts'
 import { ModelStatusCard } from '../components/security/ModelStatusCard'
 import type { ModelStatusItem } from '../types'
 
+interface ModelVersionRow {
+  id: number
+  model_name: string
+  version_tag: string
+  dataset_name: string
+  training_samples: number
+  status: string
+  deployment_status?: string
+  artifact_hash?: string
+  is_active: boolean
+  trained_at?: string | null
+}
+
 interface ModelMetricsPayload {
   models: ModelStatusItem[]
+  versions?: ModelVersionRow[]
   dataset?: string | null
   splits?: { train_rows: number; val_rows: number; test_rows: number } | null
   global_shap_importance?: Array<{ feature: string; mean_abs_shap: number }>
@@ -38,9 +54,14 @@ interface ModelMetricsPayload {
     source_dataset: string
     targets: Record<string, { status: string; reason?: string }>
   } | null
+  drift_status?: {
+    drift_warnings_count?: number
+    status?: string
+    metrics?: Record<string, { recent_mean: number; baseline_mean: number; z_score: number }>
+  } | null
 }
 
-type TabKey = 'comparison' | 'matrices' | 'features' | 'experiments'
+type TabKey = 'comparison' | 'matrices' | 'calibration' | 'registry' | 'features' | 'experiments'
 
 export const ModelAnalytics: React.FC = () => {
   const { isAdmin } = useAuth()
@@ -53,6 +74,13 @@ export const ModelAnalytics: React.FC = () => {
   const metricsQ = useQuery({
     queryKey: ['model-metrics'],
     queryFn: async () => (await api.get<ModelMetricsPayload>('/api/models/metrics')).data,
+  })
+
+  const retrainStatusQ = useQuery({
+    queryKey: ['model-retrain-status'],
+    queryFn: async () =>
+      (await api.get<{ status: string; progress_pct?: number; dataset?: string; error?: string; logs?: string[] }>('/api/models/retrain/status')).data,
+    refetchInterval: 5000,
   })
 
   const handleRetrain = async () => {
@@ -68,6 +96,28 @@ export const ModelAnalytics: React.FC = () => {
       queryClient.invalidateQueries({ queryKey: ['model-metrics'] })
     } catch (err) {
       setError(extractErrorMessage(err, 'Retraining failed to start'))
+    }
+  }
+
+  const handleApproveVersion = async (modelName: string, versionId: number) => {
+    setError(null)
+    try {
+      await api.post(`/api/models/${modelName}/approve/${versionId}`)
+      notify({ type: 'success', title: 'Model Version Activated', message: `${modelName} #${versionId}` })
+      queryClient.invalidateQueries({ queryKey: ['model-metrics'] })
+    } catch (err) {
+      setError(extractErrorMessage(err, 'Failed to approve model version'))
+    }
+  }
+
+  const handleRollbackModel = async (modelName: string) => {
+    setError(null)
+    try {
+      await api.post(`/api/models/${modelName}/rollback`)
+      notify({ type: 'info', title: 'Model Rolled Back', message: `${modelName} reverted to previous version` })
+      queryClient.invalidateQueries({ queryKey: ['model-metrics'] })
+    } catch (err) {
+      setError(extractErrorMessage(err, 'Rollback failed'))
     }
   }
 
@@ -100,11 +150,18 @@ export const ModelAnalytics: React.FC = () => {
       {error && <ErrorBanner message={error} onDismiss={() => setError(null)} />}
 
       {metricsQ.data?.splits && (
-        <div className="soc-card px-4 py-2.5 text-[12px] text-[#9CA3AF] flex flex-wrap gap-6">
-          <span>Dataset: <strong className="text-[#ECEEF2]">{metricsQ.data.dataset}</strong></span>
-          <span>Train: <strong className="text-[#ECEEF2] font-mono">{metricsQ.data.splits.train_rows.toLocaleString()}</strong></span>
-          <span>Validation: <strong className="text-[#ECEEF2] font-mono">{metricsQ.data.splits.val_rows.toLocaleString()}</strong></span>
-          <span>Held-Out Test: <strong className="text-[#ECEEF2] font-mono">{metricsQ.data.splits.test_rows.toLocaleString()}</strong></span>
+        <div className="soc-card px-4 py-2.5 text-[12px] text-[#9CA3AF] flex flex-wrap gap-6 items-center justify-between">
+          <div className="flex flex-wrap gap-6">
+            <span>Dataset: <strong className="text-[#ECEEF2]">{metricsQ.data.dataset}</strong></span>
+            <span>Train: <strong className="text-[#ECEEF2] font-mono">{metricsQ.data.splits.train_rows.toLocaleString()}</strong></span>
+            <span>Validation: <strong className="text-[#ECEEF2] font-mono">{metricsQ.data.splits.val_rows.toLocaleString()}</strong></span>
+            <span>Held-Out Test: <strong className="text-[#ECEEF2] font-mono">{metricsQ.data.splits.test_rows.toLocaleString()}</strong></span>
+          </div>
+          {metricsQ.data.drift_status && (
+            <span className="text-[11px] font-mono text-[#2DD4BF]">
+              Drift Monitor: {metricsQ.data.drift_status.status || 'STABLE'} ({metricsQ.data.drift_status.drift_warnings_count ?? 0} warnings)
+            </span>
+          )}
         </div>
       )}
 
@@ -121,6 +178,8 @@ export const ModelAnalytics: React.FC = () => {
           [
             ['comparison', 'Model Comparison'],
             ['matrices', 'Confusion Matrices'],
+            ['calibration', 'Calibration & Per-Class'],
+            ['registry', 'Registry & Versions'],
             ['features', 'Feature Importance'],
             ['experiments', 'Cross-Day & Experiments'],
           ] as Array<[TabKey, string]>
@@ -158,22 +217,51 @@ export const ModelAnalytics: React.FC = () => {
           />
 
           {comparisonChartData.length > 0 && (
-            <ChartContainer title="Model Benchmark Comparison (%)" subtitle="Accuracy, Weighted F1, and ROC-AUC on held-out test set">
-              <div className="h-64 w-full">
-                <ResponsiveContainer width="100%" height="100%">
-                  <BarChart data={comparisonChartData} margin={{ top: 8, right: 12, left: -12, bottom: 0 }}>
-                    <CartesianGrid strokeDasharray="3 3" stroke="#232732" vertical={false} />
-                    <XAxis dataKey="name" stroke="#6B7280" tick={{ fontSize: 12, fill: '#9CA3AF' }} />
-                    <YAxis domain={[70, 100]} stroke="#6B7280" tick={{ fontSize: 11, fill: '#6B7280' }} />
-                    <Tooltip contentStyle={{ backgroundColor: '#1C2028', borderColor: '#2F3543', borderRadius: '6px', fontSize: 12, color: '#ECEEF2' }} />
-                    <Legend wrapperStyle={{ fontSize: 11 }} />
-                    <Bar dataKey="Accuracy" fill="#5E6AD2" radius={[3, 3, 0, 0]} />
-                    <Bar dataKey="F1" fill="#2DD4BF" radius={[3, 3, 0, 0]} />
-                    <Bar dataKey="ROC_AUC" fill="#34D399" radius={[3, 3, 0, 0]} name="ROC-AUC (×100)" />
-                  </BarChart>
-                </ResponsiveContainer>
-              </div>
-            </ChartContainer>
+            <>
+              <ChartContainer title="Model Benchmark Comparison (%)" subtitle="Accuracy, Weighted F1, and ROC-AUC on held-out test set">
+                <div className="h-64 w-full">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <BarChart data={comparisonChartData} margin={{ top: 8, right: 12, left: -12, bottom: 0 }}>
+                      <CartesianGrid strokeDasharray="3 3" stroke="#232732" vertical={false} />
+                      <XAxis dataKey="name" stroke="#6B7280" tick={{ fontSize: 12, fill: '#9CA3AF' }} />
+                      <YAxis domain={[70, 100]} stroke="#6B7280" tick={{ fontSize: 11, fill: '#6B7280' }} />
+                      <Tooltip contentStyle={{ backgroundColor: '#1C2028', borderColor: '#2F3543', borderRadius: '6px', fontSize: 12, color: '#ECEEF2' }} />
+                      <Legend wrapperStyle={{ fontSize: 11 }} />
+                      <Bar dataKey="Accuracy" fill="#5E6AD2" radius={[3, 3, 0, 0]} />
+                      <Bar dataKey="F1" fill="#2DD4BF" radius={[3, 3, 0, 0]} />
+                      <Bar dataKey="ROC_AUC" fill="#34D399" radius={[3, 3, 0, 0]} name="ROC-AUC (×100)" />
+                    </BarChart>
+                  </ResponsiveContainer>
+                </div>
+              </ChartContainer>
+
+              <ChartContainer title="ROC & Precision-Recall Operating Profile (%)" subtitle="Observed Recall, Precision, and False-Positive Rate across trained models">
+                <div className="h-60 w-full">
+                  <ResponsiveContainer width="100%" height="100%">
+                    <LineChart
+                      data={models
+                        .filter((m) => m.metrics)
+                        .map((m) => ({
+                          name: m.model_name,
+                          Recall: Number(((m.metrics?.recall ?? 0) * 100).toFixed(2)),
+                          Precision: Number(((m.metrics?.precision ?? 0) * 100).toFixed(2)),
+                          FPR: Number(((m.metrics?.false_positive_rate ?? 0) * 100).toFixed(2)),
+                        }))}
+                      margin={{ top: 8, right: 12, left: -12, bottom: 0 }}
+                    >
+                      <CartesianGrid strokeDasharray="3 3" stroke="#232732" vertical={false} />
+                      <XAxis dataKey="name" stroke="#6B7280" tick={{ fontSize: 12, fill: '#9CA3AF' }} />
+                      <YAxis domain={[0, 100]} stroke="#6B7280" tick={{ fontSize: 11, fill: '#6B7280' }} />
+                      <Tooltip contentStyle={{ backgroundColor: '#1C2028', borderColor: '#2F3543', borderRadius: '6px', fontSize: 12, color: '#ECEEF2' }} />
+                      <Legend wrapperStyle={{ fontSize: 11 }} />
+                      <Line type="monotone" dataKey="Recall" stroke="#2DD4BF" strokeWidth={2} dot={{ r: 4 }} />
+                      <Line type="monotone" dataKey="Precision" stroke="#5E6AD2" strokeWidth={2} dot={{ r: 4 }} />
+                      <Line type="monotone" dataKey="FPR" stroke="#F43F5E" strokeWidth={2} dot={{ r: 4 }} name="FPR (%)" />
+                    </LineChart>
+                  </ResponsiveContainer>
+                </div>
+              </ChartContainer>
+            </>
           )}
         </div>
       )}
@@ -236,6 +324,139 @@ export const ModelAnalytics: React.FC = () => {
           ) : (
             <EmptyState title="Confusion Matrix Unavailable" message="Select a trained model to inspect its confusion matrix." />
           )}
+        </div>
+      )}
+
+      {activeTab === 'calibration' && (
+        <div className="space-y-4">
+          <div className="soc-card p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <h2 className="text-[14px] font-semibold text-[#ECEEF2]">Per-Class Recall &amp; Calibration Metrics</h2>
+              <select
+                value={selectedMatrixModel}
+                onChange={(e) => setSelectedMatrixModel(e.target.value)}
+                className="soc-input py-1.5"
+              >
+                {models.map((m) => (
+                  <option key={m.model_name} value={m.model_name}>
+                    {m.model_name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            {matrixTarget?.metrics?.calibration ? (
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-3 text-[12px]">
+                <div className="p-3 rounded bg-[#111318] border border-[#232732]">
+                  <div className="text-[#6B7280]">ECE</div>
+                  <div className="font-mono text-[#ECEEF2] font-semibold">{matrixTarget.metrics.calibration.ece}</div>
+                </div>
+                <div className="p-3 rounded bg-[#111318] border border-[#232732]">
+                  <div className="text-[#6B7280]">Brier Score</div>
+                  <div className="font-mono text-[#ECEEF2] font-semibold">{matrixTarget.metrics.calibration.brier_score}</div>
+                </div>
+              </div>
+            ) : (
+              <p className="text-[12px] text-[#9CA3AF]">
+                Calibration metrics (ECE &amp; Brier score) are generated on calibrated evaluation runs.
+              </p>
+            )}
+            {matrixTarget?.metrics?.per_class ? (
+              <DataTable
+                compact
+                rows={Object.entries(matrixTarget.metrics.per_class)
+                  .filter(([k]) => !['accuracy', 'macro avg', 'weighted avg'].includes(k))
+                  .map(([cls, vals]) => ({
+                    class_name: cls,
+                    precision: vals.precision ?? 0,
+                    recall: vals.recall ?? 0,
+                    f1: vals['f1-score'] ?? 0,
+                    support: vals.support ?? 0,
+                  }))}
+                rowKey={(r) => r.class_name}
+                columns={[
+                  { key: 'cls', header: 'Attack Class', render: (r) => <span className="font-mono text-[12px]">{r.class_name}</span> },
+                  { key: 'prec', header: 'Precision', render: (r) => <span className="font-mono">{(r.precision * 100).toFixed(2)}%</span> },
+                  { key: 'rec', header: 'Recall', render: (r) => <span className="font-mono text-[#2DD4BF]">{(r.recall * 100).toFixed(2)}%</span> },
+                  { key: 'f1', header: 'F1', render: (r) => <span className="font-mono">{(r.f1 * 100).toFixed(2)}%</span> },
+                  { key: 'sup', header: 'Support', render: (r) => <span className="font-mono">{r.support}</span> },
+                ]}
+              />
+            ) : (
+              <EmptyState title="Per-Class Breakdown Unavailable" message="Select a supervised model with per-class metrics." />
+            )}
+          </div>
+        </div>
+      )}
+
+      {activeTab === 'registry' && (
+        <div className="space-y-4">
+          <div className="soc-card p-4 space-y-2 text-[12px]">
+            <div className="flex items-center justify-between">
+              <h2 className="text-[14px] font-semibold text-[#ECEEF2]">Training Job &amp; Drift Response Status</h2>
+              <span className="font-mono text-[#2DD4BF]">
+                Job: {retrainStatusQ.data?.status || 'IDLE'} ({retrainStatusQ.data?.progress_pct ?? 0}%)
+              </span>
+            </div>
+            {retrainStatusQ.data?.error && (
+              <div className="text-[#FDA4AF] bg-[#F43F5E]/10 border border-[#F43F5E]/30 px-3 py-2 rounded">
+                {retrainStatusQ.data.error}
+              </div>
+            )}
+            {(retrainStatusQ.data?.logs || []).length > 0 && (
+              <div className="bg-[#0B0C0F] border border-[#232732] rounded p-2.5 font-mono text-[11px] text-[#9CA3AF] space-y-0.5">
+                {(retrainStatusQ.data?.logs || []).map((line, idx) => (
+                  <div key={idx}>{line}</div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          <div className="soc-card p-4 space-y-3">
+            <h2 className="text-[14px] font-semibold text-[#ECEEF2]">Model Registry &amp; Version History</h2>
+            {(metricsQ.data?.versions || []).length > 0 ? (
+              <DataTable
+                compact
+                rows={metricsQ.data?.versions || []}
+                rowKey={(v) => v.id}
+                columns={[
+                  { key: 'name', header: 'Model', render: (v) => <span className="font-mono font-semibold">{v.model_name}</span> },
+                  { key: 'ver', header: 'Version', render: (v) => <span className="font-mono">{v.version_tag}</span> },
+                  { key: 'ds', header: 'Dataset', render: (v) => <span className="text-[12px]">{v.dataset_name}</span> },
+                  { key: 'hash', header: 'Artifact SHA-256', render: (v) => <span className="font-mono text-[11px] text-[#9CA3AF]">{v.artifact_hash ? `${v.artifact_hash.slice(0, 12)}...` : 'N/A'}</span> },
+                  { key: 'st', header: 'Status', render: (v) => <span className="font-mono text-[11px]">{v.deployment_status || (v.is_active ? 'ACTIVE' : v.status)}</span> },
+                {
+                  key: 'act',
+                  header: 'Actions',
+                  render: (v) =>
+                    isAdmin ? (
+                      <div className="flex gap-2">
+                        {!v.is_active && (
+                          <button
+                            onClick={() => handleApproveVersion(v.model_name, v.id)}
+                            className="px-2 py-1 rounded bg-[#2DD4BF]/15 text-[#2DD4BF] text-[11px]"
+                          >
+                            Approve
+                          </button>
+                        )}
+                        {v.is_active && (
+                          <button
+                            onClick={() => handleRollbackModel(v.model_name)}
+                            className="px-2 py-1 rounded bg-[#FBBF24]/15 text-[#FCD34D] text-[11px]"
+                          >
+                            Rollback
+                          </button>
+                        )}
+                      </div>
+                    ) : (
+                      <span className="text-[11px] text-[#6B7280]">Read-only</span>
+                    ),
+                },
+              ]}
+            />
+          ) : (
+            <EmptyState title="No Model Versions Recorded" message="Model versions appear after syncing or training." />
+          )}
+          </div>
         </div>
       )}
 

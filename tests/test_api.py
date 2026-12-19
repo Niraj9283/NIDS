@@ -17,12 +17,12 @@ def _register_admin(client):
     return {"Authorization": f"Bearer {res.json()['access_token']}"}
 
 
-def test_health_dashboard_reports_and_threat_intel(client):
+def test_health_dashboard_reports_and_threat_intel(client, super_admin_headers):
     health = client.get("/api/health")
     assert health.status_code == 200
     assert health.json()["status"] == "ok"
 
-    headers = _register_admin(client)
+    headers = super_admin_headers
 
     # Empty DB dashboard must report exact 0 counts (no fake traffic data)
     ov = client.get("/api/dashboard/overview", headers=headers)
@@ -77,7 +77,18 @@ def test_health_dashboard_reports_and_threat_intel(client):
 
 
 def test_websocket_channels_connect(client):
-    with client.websocket_connect("/ws/monitoring") as ws:
+    reg = client.post(
+        "/api/auth/register",
+        json={
+            "username": "wsviewer",
+            "email": "wsviewer@example.com",
+            "full_name": "WS Viewer",
+            "password": "ViewerPassword123",
+        },
+    )
+    token = reg.json()["access_token"]
+
+    with client.websocket_connect(f"/ws/monitoring?token={token}") as ws:
         msg = ws.receive_json()
         assert msg["channel"] == "monitoring"
         assert msg["event"] == "connected"
@@ -85,7 +96,17 @@ def test_websocket_channels_connect(client):
         pong = ws.receive_json()
         assert pong["event"] == "pong"
 
-    with client.websocket_connect("/ws/alerts") as ws:
+    with client.websocket_connect(f"/ws/alerts?token={token}") as ws:
         msg = ws.receive_json()
         assert msg["channel"] == "alerts"
         assert msg["event"] == "connected"
+
+    # Dashboard minute-level traffic filter & audit logs
+    headers = {"Authorization": f"Bearer {token}"}
+    traffic_15m = client.get("/api/dashboard/traffic?minutes=15", headers=headers)
+    assert traffic_15m.status_code == 200
+    assert traffic_15m.json()["minutes"] == 15
+
+    # VIEWER cannot access SUPER_ADMIN audit logs (403)
+    sys_logs = client.get("/api/system/logs", headers=headers)
+    assert sys_logs.status_code == 403

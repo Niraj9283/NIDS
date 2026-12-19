@@ -5,13 +5,45 @@ const API_BASE = import.meta.env.VITE_API_BASE_URL || ''
 export const api = axios.create({
   baseURL: API_BASE,
   timeout: 30000,
+  withCredentials: true,
 })
 
 export const TOKEN_STORAGE_KEY = 'sentinelx_access_token'
 export const REFRESH_STORAGE_KEY = 'sentinelx_refresh_token'
 
+function safeStorage(): Storage | null {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage && typeof window.localStorage.getItem === 'function') {
+      return window.localStorage
+    }
+  } catch {
+    return null
+  }
+  return null
+}
+
+export function getStoredToken(): string | null {
+  return safeStorage()?.getItem(TOKEN_STORAGE_KEY) ?? null
+}
+
+export function getStoredRefreshToken(): string | null {
+  return safeStorage()?.getItem(REFRESH_STORAGE_KEY) ?? null
+}
+
+export function setStoredTokens(accessToken: string, refreshToken: string): void {
+  const storage = safeStorage()
+  storage?.setItem(TOKEN_STORAGE_KEY, accessToken)
+  storage?.setItem(REFRESH_STORAGE_KEY, refreshToken)
+}
+
+export function clearStoredTokens(): void {
+  const storage = safeStorage()
+  storage?.removeItem(TOKEN_STORAGE_KEY)
+  storage?.removeItem(REFRESH_STORAGE_KEY)
+}
+
 api.interceptors.request.use((config) => {
-  const token = localStorage.getItem(TOKEN_STORAGE_KEY)
+  const token = getStoredToken()
   if (token) {
     config.headers.Authorization = `Bearer ${token}`
   }
@@ -31,9 +63,13 @@ api.interceptors.response.use(
       !String(original?.url || '').includes('/api/auth/login') &&
       !String(original?.url || '').includes('/api/auth/refresh')
     ) {
-      const refresh = localStorage.getItem(REFRESH_STORAGE_KEY)
+      const refresh = getStoredRefreshToken()
       if (!refresh) {
-        localStorage.removeItem(TOKEN_STORAGE_KEY)
+        const hadToken = Boolean(getStoredToken())
+        clearStoredTokens()
+        if (hadToken && typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('sentinelx:session-expired'))
+        }
         return Promise.reject(error)
       }
 
@@ -52,15 +88,16 @@ api.interceptors.response.use(
       try {
         const res = await axios.post(`${API_BASE}/api/auth/refresh`, { refresh_token: refresh })
         const newAccess = res.data.access_token
-        localStorage.setItem(TOKEN_STORAGE_KEY, newAccess)
-        localStorage.setItem(REFRESH_STORAGE_KEY, res.data.refresh_token)
+        setStoredTokens(newAccess, res.data.refresh_token)
         pendingQueue.forEach((cb) => cb(newAccess))
         pendingQueue = []
         original.headers.Authorization = `Bearer ${newAccess}`
         return api(original)
       } catch (refreshErr) {
-        localStorage.removeItem(TOKEN_STORAGE_KEY)
-        localStorage.removeItem(REFRESH_STORAGE_KEY)
+        clearStoredTokens()
+        if (typeof window !== 'undefined') {
+          window.dispatchEvent(new CustomEvent('sentinelx:session-expired'))
+        }
         pendingQueue.forEach((cb) => cb(null))
         pendingQueue = []
         return Promise.reject(refreshErr)

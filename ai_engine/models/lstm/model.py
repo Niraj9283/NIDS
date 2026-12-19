@@ -67,6 +67,91 @@ def build_ordered_sequences(
     return X_seq, y_seq
 
 
+def build_host_grouped_sequences(
+    X: np.ndarray,
+    y: Optional[np.ndarray] = None,
+    host_ids: Optional[np.ndarray] = None,
+    timestamps: Optional[np.ndarray] = None,
+    seq_len: int = 8,
+    stride: int = 1,
+) -> Tuple[np.ndarray, Optional[np.ndarray], np.ndarray]:
+    """Build chronologically ordered sequences strictly grouped by host/context.
+
+    Returns (X_seq, y_seq, is_incomplete_mask) where is_incomplete_mask[i] is True
+    when sequence i was shorter than seq_len and left-padded safely.
+    """
+    if len(X) == 0:
+        empty_x = np.empty((0, seq_len, X.shape[1]), dtype=np.float32)
+        empty_y = np.empty((0,), dtype=np.int64) if y is not None else None
+        return empty_x, empty_y, np.empty((0,), dtype=bool)
+
+    if host_ids is None:
+        host_ids = np.zeros(len(X), dtype=np.int64)
+
+    sequences: List[np.ndarray] = []
+    targets: List[int] = []
+    incomplete_flags: List[bool] = []
+
+    unique_hosts: List[object] = []
+    seen = set()
+    for h in host_ids:
+        if h not in seen:
+            seen.add(h)
+            unique_hosts.append(h)
+
+    for h in unique_hosts:
+        idx = np.where(host_ids == h)[0]
+        if timestamps is not None:
+            order = np.argsort(timestamps[idx], kind="mergesort")
+            idx = idx[order]
+        Xh = X[idx]
+        yh = y[idx] if y is not None else None
+        if len(Xh) < seq_len:
+            pad_len = seq_len - len(Xh)
+            pad_block = np.repeat(Xh[:1], pad_len, axis=0)
+            sequences.append(np.vstack([pad_block, Xh]))
+            incomplete_flags.append(True)
+            if yh is not None:
+                targets.append(int(yh[-1]))
+            continue
+
+        for start in range(0, len(Xh) - seq_len + 1, stride):
+            end = start + seq_len
+            sequences.append(Xh[start:end])
+            incomplete_flags.append(False)
+            if yh is not None:
+                targets.append(int(yh[end - 1]))
+
+    X_seq = np.asarray(sequences, dtype=np.float32)
+    y_seq = np.asarray(targets, dtype=np.int64) if y is not None else None
+    return X_seq, y_seq, np.asarray(incomplete_flags, dtype=bool)
+
+
+class HostSequenceBuffer:
+    """Streaming per-host chronological sequence buffer for live LSTM inference."""
+
+    def __init__(self, seq_len: int = 8, max_hosts: int = 10_000) -> None:
+        self.seq_len = seq_len
+        self.max_hosts = max_hosts
+        self._buffers: Dict[str, List[np.ndarray]] = {}
+
+    def push_and_build(self, host_id: str, feature_vec: np.ndarray) -> Tuple[np.ndarray, bool]:
+        if host_id not in self._buffers and len(self._buffers) >= self.max_hosts:
+            oldest = next(iter(self._buffers))
+            self._buffers.pop(oldest, None)
+        buf = self._buffers.setdefault(host_id, [])
+        buf.append(np.asarray(feature_vec, dtype=np.float32).ravel())
+        if len(buf) > self.seq_len:
+            del buf[:-self.seq_len]
+        is_incomplete = len(buf) < self.seq_len
+        if is_incomplete:
+            pad = [buf[0]] * (self.seq_len - len(buf))
+            seq = np.stack(pad + buf, axis=0)
+        else:
+            seq = np.stack(buf[-self.seq_len :], axis=0)
+        return seq[np.newaxis, :, :], is_incomplete
+
+
 class LSTMClassifierNet(nn.Module):
     """Multi-layer LSTM network with classification head."""
 

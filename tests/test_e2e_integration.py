@@ -12,24 +12,13 @@ from backend.app.services.model_manager import model_manager
 
 
 @pytest.mark.asyncio
-async def test_full_trained_pipeline_workflow(client):
+async def test_full_trained_pipeline_workflow(client, super_admin_headers):
     # Ensure real trained artifacts exist in saved_models/
     model_manager.load_all(force=True)
     if not model_manager.any_supervised_ready():
         pytest.skip("Trained models not present in saved_models/")
 
-    # 1. Register ADMIN
-    reg = client.post(
-        "/api/auth/register",
-        json={
-            "username": "e2eadmin",
-            "email": "e2eadmin@example.com",
-            "full_name": "E2E Admin",
-            "password": "AdminPassword123",
-        },
-    )
-    assert reg.status_code == 201
-    headers = {"Authorization": f"Bearer {reg.json()['access_token']}"}
+    headers = super_admin_headers
 
     # 2. Verify /api/models/metrics exposes real trained metrics
     metrics_res = client.get("/api/models/metrics", headers=headers)

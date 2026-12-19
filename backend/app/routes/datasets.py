@@ -83,6 +83,10 @@ async def upload_dataset(
         dest_path.unlink(missing_ok=True)
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Failed parsing CSV: {exc}") from exc
 
+    if df.empty or len(df.columns) == 0:
+        dest_path.unlink(missing_ok=True)
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Uploaded CSV dataset contains no rows or columns.")
+
     df, dropped_dups = deduplicate_columns(df)
     num_df = df.select_dtypes(include=[np.number])
     missing_cnt = int(df.isna().sum().sum())
@@ -91,6 +95,24 @@ async def upload_dataset(
 
     label_col = next((c for c in df.columns if c.lower() in {"label", "attack_cat"}), None)
     class_dist = {str(k): int(v) for k, v in df[label_col].value_counts(dropna=False).items()} if label_col else {}
+    is_labelled = bool(label_col and len(class_dist) >= 2)
+    dataset_kind = "LABELLED_TRAINING" if is_labelled else "UNLABELED_OPERATIONAL"
+
+    feature_distribution = {}
+    for col in list(num_df.columns)[:10]:
+        col_series = num_df[col].replace([np.inf, -np.inf], np.nan).dropna()
+        if not col_series.empty:
+            feature_distribution[col] = {
+                "min": round(float(col_series.min()), 4),
+                "max": round(float(col_series.max()), 4),
+                "mean": round(float(col_series.mean()), 4),
+            }
+
+    total_cells = max(1, len(df) * len(df.columns))
+    quality_score = max(
+        0.0,
+        round(100.0 - ((missing_cnt + inf_cnt) / total_cells) * 100.0 - (dup_rows / max(1, len(df))) * 25.0, 2),
+    )
 
     warnings = []
     if missing_cnt > 0:
@@ -101,10 +123,12 @@ async def upload_dataset(
         warnings.append(f"Contains {dup_rows} duplicate rows (potential leakage risk if not deduplicated before split).")
     if dropped_dups:
         warnings.append(f"Dropped duplicate column(s): {dropped_dups}")
+    if not is_labelled:
+        warnings.append("Unlabeled dataset: suitable for operational drift/anomaly evaluation, not supervised training.")
 
     ds_rec = models.DatasetRecord(
         name=safe_name,
-        source_type="UPLOADED",
+        source_type="UPLOADED" if is_labelled else "OPERATIONAL_UNLABELED",
         file_path=str(dest_path),
         file_size_bytes=len(raw_bytes),
         row_count=len(df),
@@ -125,6 +149,14 @@ async def upload_dataset(
             "columns": list(df.columns),
             "dtypes": {c: str(t) for c, t in df.dtypes.items()},
             "label_column": label_col,
+            "dataset_kind": dataset_kind,
+            "data_quality_score": quality_score,
+            "feature_distribution": feature_distribution,
+            "label_validation": {
+                "valid_for_training": is_labelled,
+                "label_column": label_col,
+                "distinct_classes": len(class_dist),
+            },
         },
     )
     db.add(prof_rec)
@@ -134,12 +166,15 @@ async def upload_dataset(
     return {
         "id": ds_rec.id,
         "name": ds_rec.name,
+        "dataset_kind": dataset_kind,
+        "data_quality_score": quality_score,
         "row_count": ds_rec.row_count,
         "column_count": ds_rec.column_count,
         "missing_values": missing_cnt,
         "infinite_values": inf_cnt,
         "duplicate_rows": dup_rows,
         "class_distribution": class_dist,
+        "feature_distribution": feature_distribution,
         "warnings": warnings,
     }
 

@@ -18,17 +18,21 @@ from ai_engine.preprocessing.feature_selection import FlowFeatureSelector
 class SentinelXPreprocessingPipeline:
     """Leakage-free preprocessing pipeline fitted solely on training splits."""
 
+    SCHEMA_VERSION = "cic_flow_v1"
+
     def __init__(
         self,
         dataset_name: str = "CIC-IDS2017",
         scaling_method: str = "robust",
         variance_threshold: float = 0.0,
         use_family_labels: bool = False,
+        schema_version: str = SCHEMA_VERSION,
     ) -> None:
         self.dataset_name = dataset_name
         self.scaling_method = scaling_method
         self.variance_threshold = variance_threshold
         self.use_family_labels = use_family_labels
+        self.schema_version = schema_version
 
         self.feature_selector = FlowFeatureSelector(variance_threshold=variance_threshold)
         self.scaler = SafeFlowScaler(method=scaling_method)
@@ -70,11 +74,35 @@ class SentinelXPreprocessingPipeline:
         self.is_fitted_ = True
         return self
 
+    def validate_input(self, X: pd.DataFrame, min_matched_features: int = 5) -> Dict[str, object]:
+        """Validate feature names, ordering, numeric types, and schema compatibility before inference."""
+        if not self.is_fitted_:
+            raise RuntimeError("Pipeline must be fitted before validate_input().")
+        if X is None or len(X) == 0:
+            raise ValueError("Incompatible input: empty feature DataFrame.")
+        X_clean, dropped_dups = deduplicate_columns(X)
+        matched = [col for col in self.input_feature_names_ if col in X_clean.columns]
+        if len(matched) < min_matched_features:
+            raise ValueError(
+                f"Incompatible feature schema: matched {len(matched)} of {len(self.input_feature_names_)} "
+                f"expected features (minimum required: {min_matched_features})."
+            )
+        missing_cols = [col for col in self.input_feature_names_ if col not in X_clean.columns]
+        return {
+            "schema_version": getattr(self, "schema_version", self.SCHEMA_VERSION),
+            "matched_features": len(matched),
+            "expected_features": len(self.input_feature_names_),
+            "missing_features": missing_cols,
+            "dropped_duplicate_columns": dropped_dups,
+        }
+
     def transform_features(self, X: pd.DataFrame) -> np.ndarray:
         if not self.is_fitted_:
             raise RuntimeError("Pipeline must be fitted before transform_features().")
+        if X is None or len(X) == 0:
+            raise ValueError("Cannot transform empty DataFrame.")
         X_clean, _ = deduplicate_columns(X)
-        # Align columns to input_feature_names_
+        # Align columns strictly to input_feature_names_ ordering
         aligned = pd.DataFrame(index=X_clean.index)
         for col in self.input_feature_names_:
             if col in X_clean.columns:
@@ -116,6 +144,7 @@ class SentinelXPreprocessingPipeline:
     def metadata(self) -> Dict[str, object]:
         return {
             "dataset_name": self.dataset_name,
+            "schema_version": getattr(self, "schema_version", self.SCHEMA_VERSION),
             "scaling_method": self.scaling_method,
             "num_input_features": len(self.input_feature_names_),
             "num_selected_features": len(self.selected_feature_names_),

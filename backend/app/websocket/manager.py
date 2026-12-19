@@ -29,7 +29,8 @@ class WebSocketManager:
         for ws in list(self._channels[channel]):
             try:
                 await ws.send_json(payload)
-            except Exception:
+            except Exception as exc:
+                logger.warning("Dropping dead WebSocket on channel=%s: %s", channel, exc)
                 dead.append(ws)
         for ws in dead:
             self._channels[channel].discard(ws)

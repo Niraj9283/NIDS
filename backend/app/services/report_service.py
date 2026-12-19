@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import csv
+import json
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -193,6 +194,239 @@ def generate_pdf_report(
     ]
     for s in steps:
         story.append(Paragraph(s, styles["Normal"]))
+
+    doc.build(story)
+    return file_path
+
+
+def _build_structured_incident_report(incident_data: Dict[str, Any]) -> Dict[str, Any]:
+    """Assemble a structured incident report strictly from serialized DB incident data."""
+    evidence_items = incident_data.get("evidence") or []
+    timeline_items = incident_data.get("timeline") or []
+    notes_items = incident_data.get("notes") or []
+    mitre_items = incident_data.get("mitre_mappings") or []
+    threat_intel = incident_data.get("threat_intel") or []
+    behavioural = incident_data.get("behavioural_deviations") or []
+    campaigns = incident_data.get("related_campaigns") or []
+    detections = incident_data.get("detection_evidence") or []
+    containment_actions = [
+        ev for ev in timeline_items
+        if "CONTAIN" in str(ev.get("event_type", "")).upper()
+        or "BLOCK" in str(ev.get("event_type", "")).upper()
+        or "CONTAIN" in str(ev.get("description", "")).upper()
+    ]
+
+    return {
+        "report_generated_at": datetime.now(timezone.utc).isoformat(),
+        "incident_overview": {
+            "id": incident_data.get("id"),
+            "title": incident_data.get("title"),
+            "description": incident_data.get("description"),
+            "status": incident_data.get("status"),
+            "severity": incident_data.get("severity"),
+            "confidence": incident_data.get("confidence"),
+            "version": incident_data.get("version"),
+            "assigned_to": incident_data.get("assigned_to_username"),
+            "created_at": incident_data.get("created_at"),
+            "updated_at": incident_data.get("updated_at"),
+        },
+        "detection_source": {
+            "source_ips": incident_data.get("source_ips") or ([incident_data.get("source_ip")] if incident_data.get("source_ip") else []),
+            "destination_ips": incident_data.get("destination_ips") or [],
+            "related_flows_count": len(incident_data.get("related_flows") or []),
+            "detection_evidence": detections,
+            "ai_model_outputs": incident_data.get("ai_model_outputs") or [],
+        },
+        "evidence": [
+            {
+                "id": ev.get("id"),
+                "evidence_type": ev.get("evidence_type"),
+                "title": ev.get("title"),
+                "sha256_hash": ev.get("sha256_hash"),
+                "collected_by_username": ev.get("collected_by_username"),
+                "created_at": ev.get("created_at"),
+            }
+            for ev in evidence_items
+        ],
+        "timeline": timeline_items,
+        "impact_assessment": {
+            "severity": incident_data.get("severity"),
+            "affected_source_ips": incident_data.get("source_ips") or [],
+            "affected_destination_ips": incident_data.get("destination_ips") or [],
+            "related_flows_count": len(incident_data.get("related_flows") or []),
+            "related_campaigns_count": len(campaigns),
+            "related_campaigns": campaigns,
+        },
+        "mitre_mapping": mitre_items,
+        "investigation_findings": {
+            "shap_explanations": incident_data.get("shap_explanations") or [],
+            "threat_intelligence": threat_intel,
+            "behavioural_deviations": behavioural,
+            "analyst_notes": notes_items,
+        },
+        "containment_actions": containment_actions,
+        "resolution": {
+            "status": incident_data.get("status"),
+            "resolution_reason": incident_data.get("resolution_reason"),
+            "resolution_summary": incident_data.get("resolution_summary"),
+            "closed_at": incident_data.get("closed_at"),
+        },
+    }
+
+
+def generate_incident_json_report(incident_data: Dict[str, Any]) -> Path:
+    """Export a structured JSON report for a single incident backed by DB records."""
+    settings = get_settings()
+    reports_dir = Path(settings.REPORTS_DIR)
+    reports_dir.mkdir(parents=True, exist_ok=True)
+    inc_id = incident_data.get("id", "unknown")
+    ts = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+    file_path = reports_dir / f"sentinelx_incident_{inc_id}_{ts}.json"
+    structured = _build_structured_incident_report(incident_data)
+    file_path.write_text(json.dumps(structured, indent=2, default=str), encoding="utf-8")
+    return file_path
+
+
+def generate_incident_pdf_report(incident_data: Dict[str, Any]) -> Path:
+    """Export a structured PDF report for a single incident backed by DB records."""
+    settings = get_settings()
+    reports_dir = Path(settings.REPORTS_DIR)
+    reports_dir.mkdir(parents=True, exist_ok=True)
+    inc_id = incident_data.get("id", "unknown")
+    ts = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+    file_path = reports_dir / f"sentinelx_incident_{inc_id}_{ts}.pdf"
+
+    report = _build_structured_incident_report(incident_data)
+    overview = report["incident_overview"]
+    det_src = report["detection_source"]
+    impact = report["impact_assessment"]
+    findings = report["investigation_findings"]
+    resolution = report["resolution"]
+
+    doc = SimpleDocTemplate(str(file_path), pagesize=letter)
+    styles = getSampleStyleSheet()
+    story: List[Any] = []
+
+    story.append(Paragraph(f"SentinelX Incident Report #{inc_id}", styles["Title"]))
+    story.append(Paragraph(f"Generated: {report['report_generated_at']}", styles["Normal"]))
+    story.append(Spacer(1, 12))
+
+    # 1. Incident Overview
+    story.append(Paragraph("1. Incident Overview", styles["Heading2"]))
+    overview_rows = [
+        ["Field", "Value"],
+        ["Title", str(overview.get("title") or "-")],
+        ["Status", str(overview.get("status") or "-")],
+        ["Severity", str(overview.get("severity") or "-")],
+        ["Confidence", str(overview.get("confidence") if overview.get("confidence") is not None else "-")],
+        ["Assigned Analyst", str(overview.get("assigned_to") or "Unassigned")],
+        ["Version", str(overview.get("version") or 1)],
+        ["Created At", str(overview.get("created_at") or "-")],
+    ]
+    t_ov = Table(overview_rows, colWidths=[160, 320])
+    t_ov.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#0f172a")),
+        ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+        ("GRID", (0, 0), (-1, -1), 0.5, colors.grey),
+    ]))
+    story.append(t_ov)
+    if overview.get("description"):
+        story.append(Spacer(1, 6))
+        story.append(Paragraph(f"Description: {overview['description']}", styles["Normal"]))
+    story.append(Spacer(1, 10))
+
+    # 2. Detection Source & Impact Assessment
+    story.append(Paragraph("2. Detection Source & Impact Assessment", styles["Heading2"]))
+    story.append(Paragraph(f"Source IPs: {', '.join(impact['affected_source_ips']) or 'None'}", styles["Normal"]))
+    story.append(Paragraph(f"Destination IPs: {', '.join(impact['affected_destination_ips']) or 'None'}", styles["Normal"]))
+    story.append(Paragraph(
+        f"Related Flows: {impact['related_flows_count']} | Detections: {len(det_src['detection_evidence'])} | Related Campaigns: {impact['related_campaigns_count']}",
+        styles["Normal"],
+    ))
+    story.append(Spacer(1, 10))
+
+    # 3. Digital Evidence Vault
+    story.append(Paragraph("3. Digital Evidence Vault (SHA-256)", styles["Heading2"]))
+    ev_rows = [["ID", "Type", "SHA-256 Hash", "Collected By"]]
+    for ev in report["evidence"]:
+        ev_rows.append([
+            str(ev.get("id") or "-"),
+            str(ev.get("evidence_type") or "-"),
+            str(ev.get("sha256_hash") or "-")[:24] + "...",
+            str(ev.get("collected_by_username") or "-"),
+        ])
+    if len(ev_rows) == 1:
+        ev_rows.append(["-", "No evidence collected", "-", "-"])
+    t_ev = Table(ev_rows, colWidths=[40, 120, 200, 120])
+    t_ev.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#1e293b")),
+        ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+        ("GRID", (0, 0), (-1, -1), 0.5, colors.grey),
+    ]))
+    story.append(t_ev)
+    story.append(Spacer(1, 10))
+
+    # 4. MITRE ATT&CK Mapping
+    story.append(Paragraph("4. MITRE ATT&CK Mapping", styles["Heading2"]))
+    mitre_rows = [["Technique ID", "Name", "Tactic", "Method"]]
+    for m in report["mitre_mapping"]:
+        mitre_rows.append([
+            str(m.get("technique_id") or "-"),
+            str(m.get("technique_name") or "-"),
+            str(m.get("tactic") or "-"),
+            str(m.get("mapping_method") or "-"),
+        ])
+    if len(mitre_rows) == 1:
+        mitre_rows.append(["-", "No MITRE mappings recorded", "-", "-"])
+    t_mitre = Table(mitre_rows, colWidths=[90, 170, 120, 100])
+    t_mitre.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#1e293b")),
+        ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+        ("GRID", (0, 0), (-1, -1), 0.5, colors.grey),
+    ]))
+    story.append(t_mitre)
+    story.append(Spacer(1, 10))
+
+    # 5. Investigation Findings & Containment Actions
+    story.append(Paragraph("5. Investigation Findings & Containment", styles["Heading2"]))
+    story.append(Paragraph(
+        f"SHAP Explanations: {len(findings['shap_explanations'])} | Threat Intel Records: {len(findings['threat_intelligence'])} | Behavioural Deviations: {len(findings['behavioural_deviations'])}",
+        styles["Normal"],
+    ))
+    for note in findings["analyst_notes"][:10]:
+        story.append(Paragraph(f"- Note ({note.get('author_username', 'analyst')}): {note.get('note', '')}", styles["Normal"]))
+    if report["containment_actions"]:
+        for ca in report["containment_actions"][:10]:
+            story.append(Paragraph(f"- Containment [{ca.get('event_type')}]: {ca.get('description')}", styles["Normal"]))
+    story.append(Spacer(1, 10))
+
+    # 6. Timeline
+    story.append(Paragraph("6. Event Timeline", styles["Heading2"]))
+    tl_rows = [["Timestamp", "Event Type", "Actor", "Description"]]
+    for tl in report["timeline"][:20]:
+        tl_rows.append([
+            str(tl.get("created_at") or "-")[:19],
+            str(tl.get("event_type") or "-"),
+            str(tl.get("actor_username") or "-"),
+            str(tl.get("description") or "-")[:60],
+        ])
+    if len(tl_rows) == 1:
+        tl_rows.append(["-", "No timeline events", "-", "-"])
+    t_tl = Table(tl_rows, colWidths=[110, 100, 80, 190])
+    t_tl.setStyle(TableStyle([
+        ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#0f172a")),
+        ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
+        ("GRID", (0, 0), (-1, -1), 0.5, colors.grey),
+    ]))
+    story.append(t_tl)
+    story.append(Spacer(1, 10))
+
+    # 7. Resolution
+    story.append(Paragraph("7. Resolution", styles["Heading2"]))
+    story.append(Paragraph(f"Final Status: {resolution.get('status') or '-'}", styles["Normal"]))
+    story.append(Paragraph(f"Resolution Reason: {resolution.get('resolution_reason') or 'N/A'}", styles["Normal"]))
+    story.append(Paragraph(f"Resolution Summary: {resolution.get('resolution_summary') or 'Pending'}", styles["Normal"]))
+    story.append(Paragraph(f"Closed At: {resolution.get('closed_at') or 'Open'}", styles["Normal"]))
 
     doc.build(story)
     return file_path

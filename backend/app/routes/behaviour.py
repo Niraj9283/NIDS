@@ -4,13 +4,13 @@ from __future__ import annotations
 
 from typing import Any, Dict
 
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import desc
 from sqlalchemy.orm import Session
 
-from backend.app.database import models
+from backend.app.database import models, repositories
 from backend.app.database.connection import get_db
-from backend.app.dependencies import require_any_authenticated
+from backend.app.dependencies import require_analyst_or_admin, require_any_authenticated
 from backend.app.services.detection_service import behaviour_analyzer
 
 router = APIRouter(prefix="/api/behaviour", tags=["Behaviour & Drift"])
@@ -18,13 +18,13 @@ router = APIRouter(prefix="/api/behaviour", tags=["Behaviour & Drift"])
 
 @router.get("/overview")
 def behaviour_overview(
-    window: str = Query(default="1m", pattern=r"^(10s|30s|1m|5m)$"),
+    window: str = Query(default="1m", pattern=r"^(10s|30s|1m|5m|1h|24h)$"),
     _user: models.User = Depends(require_any_authenticated),
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
     windows = {
         k: behaviour_analyzer.window_overview(k)
-        for k in ("10s", "30s", "1m", "5m")
+        for k in ("10s", "30s", "1m", "5m", "1h", "24h")
     }
     drift_events = (
         db.query(models.DriftEvent)
@@ -49,6 +49,48 @@ def behaviour_overview(
             for d in drift_events
         ],
     }
+
+
+@router.post("/baselines/{host_ip}/freeze")
+def freeze_host_baseline(
+    host_ip: str,
+    user: models.User = Depends(require_analyst_or_admin),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    res = behaviour_analyzer.freeze_baseline(host_ip)
+    repositories.log_audit_event(
+        db, "BASELINE_FREEZE", host_ip, "SUCCESS", actor_user_id=user.id, actor_username=user.username
+    )
+    return res
+
+
+@router.post("/baselines/{host_ip}/approve")
+def approve_host_baseline(
+    host_ip: str,
+    user: models.User = Depends(require_analyst_or_admin),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    res = behaviour_analyzer.approve_baseline(host_ip)
+    repositories.log_audit_event(
+        db, "BASELINE_APPROVE", host_ip, "SUCCESS", actor_user_id=user.id, actor_username=user.username
+    )
+    return res
+
+
+@router.post("/baselines/{host_ip}/rollback")
+def rollback_host_baseline(
+    host_ip: str,
+    user: models.User = Depends(require_analyst_or_admin),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    try:
+        res = behaviour_analyzer.rollback_baseline(host_ip)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    repositories.log_audit_event(
+        db, "BASELINE_ROLLBACK", host_ip, "SUCCESS", actor_user_id=user.id, actor_username=user.username
+    )
+    return res
 
 
 @router.get("/hosts")
@@ -107,3 +149,45 @@ def behaviour_anomalies(
             for d in drift_events
         ],
     }
+
+
+@router.post("/baselines/{host_ip}/freeze")
+def freeze_host_baseline(
+    host_ip: str,
+    user: models.User = Depends(require_analyst_or_admin),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    res = behaviour_analyzer.freeze_baseline(host_ip)
+    repositories.log_audit_event(
+        db, "BASELINE_FREEZE", host_ip, "SUCCESS", actor_user_id=user.id, actor_username=user.username
+    )
+    return res
+
+
+@router.post("/baselines/{host_ip}/approve")
+def approve_host_baseline(
+    host_ip: str,
+    user: models.User = Depends(require_analyst_or_admin),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    res = behaviour_analyzer.approve_baseline(host_ip)
+    repositories.log_audit_event(
+        db, "BASELINE_APPROVE", host_ip, "SUCCESS", actor_user_id=user.id, actor_username=user.username
+    )
+    return res
+
+
+@router.post("/baselines/{host_ip}/rollback")
+def rollback_host_baseline(
+    host_ip: str,
+    user: models.User = Depends(require_analyst_or_admin),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    try:
+        res = behaviour_analyzer.rollback_baseline(host_ip)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc)) from exc
+    repositories.log_audit_event(
+        db, "BASELINE_ROLLBACK", host_ip, "SUCCESS", actor_user_id=user.id, actor_username=user.username
+    )
+    return res

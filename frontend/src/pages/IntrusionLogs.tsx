@@ -1,19 +1,20 @@
 import React, { useEffect, useState } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
-import { api } from '../services/api'
+import { api, extractErrorMessage } from '../services/api'
 import { formatTimestamp } from '../utils/formatters'
 import { PageHeader } from '../components/common/PageHeader'
 import { FilterDropdown, SearchBar } from '../components/common/Controls'
 import { DataTable } from '../components/tables/DataTable'
 import { DetailDrawer } from '../components/common/DetailDrawer'
-import { EmptyState } from '../components/common/EmptyState'
+import { EmptyState, ErrorBanner } from '../components/common/EmptyState'
 import { LoadingSkeleton } from '../components/common/LoadingSkeleton'
 import { PredictionBadge, SeverityBadge } from '../components/common/SeverityBadge'
 import { ShapExplanationPanel } from '../components/security/ShapExplanationPanel'
 import type { DetectionRecord } from '../types'
 
 export const IntrusionLogs: React.FC = () => {
+  const navigate = useNavigate()
   const [searchParams] = useSearchParams()
   const [page, setPage] = useState(1)
   const [search, setSearch] = useState(searchParams.get('search') || '')
@@ -119,6 +120,13 @@ export const IntrusionLogs: React.FC = () => {
         />
       </div>
 
+      {logsQ.isError && (
+        <ErrorBanner
+          message={extractErrorMessage(logsQ.error, 'Failed to load intrusion logs')}
+          onRetry={() => logsQ.refetch()}
+        />
+      )}
+
       {logsQ.isLoading ? (
         <LoadingSkeleton rows={6} />
       ) : logsQ.data && logsQ.data.items.length > 0 ? (
@@ -133,6 +141,7 @@ export const IntrusionLogs: React.FC = () => {
               { key: 'dst', header: 'Target', render: (r) => <span className="font-mono text-[12px]">{r.destination_ip}:{r.destination_port}</span> },
               { key: 'pred', header: 'Status', render: (r) => <PredictionBadge prediction={r.prediction} /> },
               { key: 'cat', header: 'Category', render: (r) => <span className="text-[12px]">{r.attack_category}</span> },
+              { key: 'conf', header: 'Confidence', render: (r) => <span className="font-mono text-[12px] text-[#9CA3AF]">{(r.confidence * 100).toFixed(0)}%</span> },
               { key: 'risk', header: 'Risk', render: (r) => <span className="font-mono font-semibold text-[12px]">{r.risk_score}</span> },
               { key: 'sev', header: 'Severity', render: (r) => <SeverityBadge severity={r.severity} /> },
             ]}
@@ -169,7 +178,33 @@ export const IntrusionLogs: React.FC = () => {
         title={selected ? `Event #${selected.id} — ${selected.attack_category}` : ''}
         subtitle={selected ? `${selected.source_ip} → ${selected.destination_ip}:${selected.destination_port}` : ''}
       >
-        {selected && <ShapExplanationPanel explanation={selected.explanation} />}
+        {selected && (
+          <div className="space-y-4">
+            <div className="grid grid-cols-2 gap-2.5 p-3 rounded-md bg-[#111318] border border-[#232732] text-[12px]">
+              <div><span className="text-[#6B7280]">Protocol:</span> <span className="font-mono text-[#ECEEF2]">{selected.protocol}</span></div>
+              <div><span className="text-[#6B7280]">Confidence:</span> <span className="font-mono text-[#2DD4BF]">{(selected.confidence * 100).toFixed(1)}%</span></div>
+              <div><span className="text-[#6B7280]">Risk Score:</span> <span className="font-mono text-[#ECEEF2]">{selected.risk_score}</span></div>
+              <div><span className="text-[#6B7280]">Status:</span> <PredictionBadge prediction={selected.prediction} /></div>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => navigate('/incidents')}
+                className="soc-btn-secondary py-1 px-2.5 text-[11px]"
+              >
+                Open Incident Workspace
+              </button>
+              <button
+                type="button"
+                onClick={() => navigate('/prevention')}
+                className="soc-btn-secondary py-1 px-2.5 text-[11px]"
+              >
+                Prevention Controls
+              </button>
+            </div>
+            <ShapExplanationPanel explanation={selected.explanation} />
+          </div>
+        )}
       </DetailDrawer>
     </div>
   )

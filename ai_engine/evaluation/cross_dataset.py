@@ -18,6 +18,73 @@ from ai_engine.preprocessing.encoding import map_attack_family
 from ai_engine.preprocessing.pipeline import SentinelXPreprocessingPipeline
 
 
+def check_dataset_availability(project_root: str | Path = ".") -> Dict[str, Dict[str, Any]]:
+    """Report actual on-disk availability for all 4 supported datasets without simulating missing ones."""
+    root = Path(project_root).resolve()
+    out: Dict[str, Dict[str, Any]] = {}
+    for name in ADAPTER_REGISTRY:
+        adapter = get_adapter(name, project_root=root)
+        files = adapter.discover_files()
+        out[name] = {
+            "available": len(files) > 0,
+            "file_count": len(files),
+            "status": "AVAILABLE" if files else "UNAVAILABLE",
+        }
+    return out
+
+
+def run_leave_one_family_out_evaluation(
+    df: pd.DataFrame,
+    feature_cols: List[str],
+    held_out_family: str,
+    label_col: str = "__label__",
+) -> Dict[str, Any]:
+    """Train on benign + all attack families except `held_out_family`, and test on benign + `held_out_family`."""
+    families = df[label_col].astype(str).map(map_attack_family)
+    held_mask = families == held_out_family
+    benign_mask = families == "Benign"
+    if int(held_mask.sum()) == 0:
+        raise ValueError(f"Attack family '{held_out_family}' not present in dataset.")
+
+    train_df = df[~held_mask].copy()
+    test_df = df[held_mask | benign_mask].copy()
+
+    pipe = SentinelXPreprocessingPipeline(dataset_name=f"lofo-{held_out_family}")
+    pipe.fit(train_df[feature_cols], train_df[label_col])
+    X_train = pipe.transform_features(train_df[feature_cols])
+    _, y_train_bin = pipe.transform_labels(train_df[label_col])
+    X_test = pipe.transform_features(test_df[feature_cols])
+    _, y_test_bin = pipe.transform_labels(test_df[label_col])
+
+    n_val = max(1, int(0.15 * len(X_train)))
+    xgb = XGBoostIDSModel(num_classes=2, n_estimators=80, max_depth=5)
+    xgb.fit(
+        X_train[:-n_val],
+        y_train_bin[:-n_val],
+        X_train[-n_val:],
+        y_train_bin[-n_val:],
+        feature_names=pipe.selected_feature_names_,
+        class_names=["Benign", "Attack"],
+    )
+    probs = xgb.predict_proba(X_test)
+    preds = np.argmax(probs, axis=1)
+    metrics = compute_classification_metrics(
+        y_true=y_test_bin,
+        y_pred=preds,
+        y_prob=probs,
+        benign_index=0,
+        class_names=["Benign", "Attack"],
+    )
+    return {
+        "evaluation_type": "leave_one_attack_family_out",
+        "held_out_family": held_out_family,
+        "train_samples": int(len(X_train)),
+        "test_samples": int(len(X_test)),
+        "metrics": metrics,
+        "evaluated_at": datetime.now(timezone.utc).isoformat(),
+    }
+
+
 def run_cross_day_cic2017_evaluation(
     processed_parquet: str | Path,
     train_files: List[str],

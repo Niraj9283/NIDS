@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy import desc, func
@@ -93,10 +93,13 @@ def dashboard_recent_alerts(
 @router.get("/traffic")
 def dashboard_traffic(
     hours: int = Query(default=24, ge=1, le=168),
+    minutes: Optional[int] = Query(default=None, ge=1, le=10080),
     _user: models.User = Depends(require_any_authenticated),
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
-    cutoff = datetime.now(timezone.utc) - timedelta(hours=hours)
+    effective_minutes = minutes if minutes is not None else hours * 60
+    cutoff = datetime.now(timezone.utc) - timedelta(minutes=effective_minutes)
+    bucket_fmt = "%Y-%m-%d %H:%M" if effective_minutes <= 120 else "%Y-%m-%d %H:00"
     logs = (
         db.query(models.IntrusionLog)
         .filter(models.IntrusionLog.detected_at >= cutoff)
@@ -107,7 +110,7 @@ def dashboard_traffic(
         lambda: {"timestamp": "", "total": 0, "benign": 0, "suspicious": 0, "malicious": 0}
     )
     for row in logs:
-        ts_key = row.detected_at.strftime("%Y-%m-%d %H:00") if row.detected_at else "unknown"
+        ts_key = row.detected_at.strftime(bucket_fmt) if row.detected_at else "unknown"
         b = buckets[ts_key]
         b["timestamp"] = ts_key
         b["total"] += 1
@@ -119,7 +122,7 @@ def dashboard_traffic(
             b["benign"] += 1
 
     series = [buckets[k] for k in sorted(buckets.keys())]
-    return {"hours": hours, "series": series}
+    return {"hours": hours, "minutes": effective_minutes, "series": series}
 
 
 @router.get("/threat-distribution")

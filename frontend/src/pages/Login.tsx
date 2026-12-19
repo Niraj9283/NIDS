@@ -1,140 +1,103 @@
 import React, { useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
-import { Lock, ShieldAlert, User } from 'lucide-react'
+import { Link, Navigate, useNavigate } from 'react-router-dom'
+import { Lock, Shield, UserCheck } from 'lucide-react'
 import { useAuth } from '../context/AuthContext'
 import { extractErrorMessage } from '../services/api'
 import { ErrorBanner } from '../components/common/EmptyState'
 
 export const Login: React.FC = () => {
-  const { login } = useAuth()
+  const { user, loading, login } = useAuth()
   const navigate = useNavigate()
-  const [username, setUsername] = useState('')
+  const [identifier, setIdentifier] = useState('')
   const [password, setPassword] = useState('')
-  const [error, setError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  if (!loading && user) {
+    return <Navigate to="/" replace />
+  }
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
-    setError(null)
+    if (!identifier.trim() || !password) {
+      setError('Please enter your email or username and password.')
+      return
+    }
     setSubmitting(true)
+    setError(null)
     try {
-      await login(username, password)
+      await login(identifier, password)
       navigate('/', { replace: true })
     } catch (err) {
-      setError(extractErrorMessage(err, 'Invalid username or password.'))
+      setError(extractErrorMessage(err, 'Authentication failed'))
     } finally {
       setSubmitting(false)
     }
   }
 
   return (
-    <div className="min-h-screen bg-[#0B0C0F] text-[#ECEEF2] grid grid-cols-1 lg:grid-cols-12">
-      {/* Left architectural overview panel */}
-      <div className="hidden lg:flex lg:col-span-6 relative flex-col justify-between p-12 border-r border-[#232732] bg-[#101216] overflow-hidden">
-        <div
-          className="pointer-events-none absolute inset-0 opacity-40"
-          style={{
-            backgroundImage:
-              'radial-gradient(circle at 20% 20%, rgba(94, 106, 210, 0.14), transparent 55%), radial-gradient(circle at 80% 85%, rgba(45, 212, 191, 0.08), transparent 50%)',
-          }}
-        />
-        <div className="relative flex items-center gap-2.5">
-          <div className="w-8 h-8 rounded-md bg-[#1C2028] border border-[#2F3543] flex items-center justify-center">
-            <ShieldAlert className="w-4 h-4 text-[#A5B4FC]" />
+    <div className="min-h-screen bg-[#0B0C0F] text-[#ECEEF2] flex items-center justify-center p-4">
+      <div className="w-full max-w-md soc-card p-6 space-y-5">
+        <div className="flex items-center gap-3">
+          <div className="w-10 h-10 rounded-lg bg-[#5E6AD2]/15 border border-[#5E6AD2]/40 flex items-center justify-center">
+            <Shield className="w-5 h-5 text-[#7C86E8]" />
           </div>
-          <span className="text-[15px] font-semibold tracking-tight text-[#ECEEF2]">SentinelX</span>
-          <span className="px-1.5 py-0.5 rounded text-[10px] font-medium uppercase tracking-wider bg-[#1C2028] border border-[#2F3543] text-[#9CA3AF]">
-            SOC
-          </span>
-        </div>
-
-        <div className="relative max-w-md space-y-5">
-          <h2 className="text-[28px] leading-[1.2] font-semibold tracking-tight text-[#ECEEF2]">
-            Network telemetry, anomaly detection, and incident response in one console.
-          </h2>
-          <p className="text-[14px] text-[#9CA3AF] leading-relaxed">
-            Inspect live bidirectional flows, review ensemble SHAP attributions, correlate MITRE ATT&amp;CK evidence, and manage IPS containment safely.
-          </p>
-          <div className="grid grid-cols-3 gap-3 pt-3 border-t border-[#232732]">
-            <div>
-              <div className="text-[11px] uppercase tracking-wider text-[#6B7280]">Models</div>
-              <div className="text-[14px] font-semibold font-mono text-[#ECEEF2] mt-0.5">5-Engine</div>
-            </div>
-            <div>
-              <div className="text-[11px] uppercase tracking-wider text-[#6B7280]">Explainability</div>
-              <div className="text-[14px] font-semibold font-mono text-[#2DD4BF] mt-0.5">SHAP + MITRE</div>
-            </div>
-            <div>
-              <div className="text-[11px] uppercase tracking-wider text-[#6B7280]">Prevention</div>
-              <div className="text-[14px] font-semibold font-mono text-[#ECEEF2] mt-0.5">Guarded IPS</div>
-            </div>
+          <div>
+            <h1 className="text-[18px] font-semibold text-[#ECEEF2]">SentinelX SOC</h1>
+            <p className="text-[12px] text-[#9CA3AF]">AI-Powered Network Intrusion Detection</p>
           </div>
         </div>
 
-        <div className="relative text-[12px] text-[#6B7280]">
-          SentinelX Security Operations Console
-        </div>
-      </div>
+        {error && <ErrorBanner message={error} onDismiss={() => setError(null)} />}
 
-      {/* Right authentication form */}
-      <div className="lg:col-span-6 flex items-center justify-center p-6 sm:p-10">
-        <div className="w-full max-w-[390px] bg-[#15181E] border border-[#232732] rounded-xl p-7 space-y-6 shadow-2xl">
-          <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-lg bg-[#1C2028] border border-[#2F3543] flex items-center justify-center shrink-0">
-              <ShieldAlert className="w-4 h-4 text-[#A5B4FC]" />
-            </div>
-            <div>
-              <h1 className="text-[18px] font-semibold text-[#ECEEF2] tracking-tight">SentinelX SOC</h1>
-              <p className="text-[12px] text-[#9CA3AF]">Sign in to access operator telemetry</p>
-            </div>
+        <form onSubmit={handleSubmit} className="space-y-4 text-[13px]">
+          <div>
+            <label htmlFor="login-identifier" className="block text-[#9CA3AF] mb-1 text-[12px]">
+              Email or Username
+            </label>
+            <input
+              id="login-identifier"
+              type="text"
+              autoComplete="username"
+              value={identifier}
+              onChange={(e) => setIdentifier(e.target.value)}
+              placeholder="analyst@organization.com or username"
+              className="soc-input w-full"
+              required
+            />
+          </div>
+          <div>
+            <label htmlFor="login-password" className="block text-[#9CA3AF] mb-1 text-[12px]">
+              Password
+            </label>
+            <input
+              id="login-password"
+              type="password"
+              autoComplete="current-password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              placeholder="••••••••"
+              className="soc-input w-full"
+              required
+            />
           </div>
 
-          {error && <ErrorBanner message={error} onDismiss={() => setError(null)} />}
+          <button type="submit" disabled={submitting} className="soc-btn-primary w-full justify-center">
+            {submitting ? <UserCheck className="w-4 h-4 animate-pulse" /> : <Lock className="w-4 h-4" />}
+            {submitting ? 'Signing in...' : 'Sign In'}
+          </button>
+        </form>
 
-          <form onSubmit={handleSubmit} className="space-y-4">
-            <div>
-              <label className="block text-[12px] font-medium text-[#9CA3AF] mb-1.5">Username</label>
-              <div className="relative">
-                <User className="w-4 h-4 text-[#6B7280] absolute left-3 top-1/2 -translate-y-1/2" />
-                <input
-                  type="text"
-                  required
-                  value={username}
-                  onChange={(e) => setUsername(e.target.value)}
-                  className="soc-input w-full pl-9"
-                  placeholder="operator"
-                />
-              </div>
-            </div>
-            <div>
-              <label className="block text-[12px] font-medium text-[#9CA3AF] mb-1.5">Password</label>
-              <div className="relative">
-                <Lock className="w-4 h-4 text-[#6B7280] absolute left-3 top-1/2 -translate-y-1/2" />
-                <input
-                  type="password"
-                  required
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  className="soc-input w-full pl-9"
-                  placeholder="••••••••"
-                />
-              </div>
-            </div>
-            <button
-              type="submit"
-              disabled={submitting}
-              className="soc-btn-primary w-full py-2.5"
-            >
-              {submitting ? 'Authenticating...' : 'Sign In'}
-            </button>
-          </form>
-
-          <div className="text-[12px] text-[#6B7280] text-center pt-3 border-t border-[#232732]">
-            New operator?{' '}
-            <Link to="/register" className="text-[#A5B4FC] hover:underline font-medium">
-              Create an account
+        <div className="pt-3 border-t border-[#232732] flex items-center justify-between text-[12px] text-[#9CA3AF]">
+          <Link to="/forgot-password" className="text-[#9CA3AF] hover:text-[#ECEEF2] hover:underline">
+            Forgot password?
+          </Link>
+          <span>
+            Need an account?{' '}
+            <Link to="/register" className="text-[#7C86E8] hover:underline font-medium">
+              Register
             </Link>
-          </div>
+          </span>
         </div>
       </div>
     </div>

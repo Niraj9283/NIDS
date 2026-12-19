@@ -16,6 +16,8 @@ from sklearn.metrics import (
     roc_auc_score,
 )
 
+from ai_engine.calibration import compute_expected_calibration_error
+
 
 def compute_binary_error_rates(y_true_bin: np.ndarray, y_pred_bin: np.ndarray) -> Dict[str, float]:
     """Compute False Positive Rate (FPR) and False Negative Rate (FNR)."""
@@ -59,6 +61,7 @@ def compute_classification_metrics(
 
     roc_auc: Optional[float] = None
     pr_auc: Optional[float] = None
+    calibration: Optional[Dict[str, Any]] = None
     if y_prob is not None and len(np.unique(y_true_bin)) > 1:
         if y_prob.ndim == 2 and y_prob.shape[1] >= 2:
             attack_prob = 1.0 - y_prob[:, benign_index]
@@ -72,6 +75,10 @@ def compute_classification_metrics(
             pr_auc = float(average_precision_score(y_true_bin, attack_prob))
         except Exception:
             pr_auc = None
+        try:
+            calibration = compute_expected_calibration_error(y_true_bin, attack_prob, n_bins=10)
+        except Exception:
+            calibration = None
 
     per_class = None
     if class_names:
@@ -96,6 +103,7 @@ def compute_classification_metrics(
         "false_negative_rate": rates["false_negative_rate"],
         "roc_auc": roc_auc,
         "pr_auc": pr_auc,
+        "calibration": calibration,
         "confusion_binary": {
             "tp": rates["tp"],
             "fp": rates["fp"],

@@ -2,24 +2,25 @@
 
 from __future__ import annotations
 
+import pytest
+from starlette.websockets import WebSocketDisconnect
 
-def test_all_three_websocket_channels_and_monitoring_pause_resume(client):
-    reg = client.post(
-        "/api/auth/register",
-        json={
-            "username": "wsadmin",
-            "email": "wsadmin@example.com",
-            "full_name": "WS Admin",
-            "password": "AdminPassword123",
-        },
-    )
-    headers = {"Authorization": f"Bearer {reg.json()['access_token']}"}
+
+def test_all_three_websocket_channels_and_monitoring_pause_resume(client, super_admin_headers):
+    headers = super_admin_headers
+    token = headers["Authorization"].split(" ", 1)[1]
+
+    # Unauthenticated WebSocket connections must be rejected when AUTH_REQUIRED=true
+    with pytest.raises(WebSocketDisconnect):
+        with client.websocket_connect("/ws/monitoring"):
+            pass
 
     for channel in ("monitoring", "alerts", "dashboard"):
-        with client.websocket_connect(f"/ws/{channel}") as ws:
+        with client.websocket_connect(f"/ws/{channel}?token={token}") as ws:
             hello = ws.receive_json()
             assert hello["channel"] == channel
             assert hello["event"] == "connected"
+            assert hello["user"] == "superadmin"
             ws.send_text("ping")
             assert ws.receive_json()["event"] == "pong"
 

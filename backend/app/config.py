@@ -3,10 +3,12 @@
 from __future__ import annotations
 
 import os
+import secrets
 from functools import lru_cache
 from pathlib import Path
 from typing import List
 
+from pydantic import Field, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -23,22 +25,49 @@ class Settings(BaseSettings):
     )
 
     APP_NAME: str = "SentinelX"
-    APP_ENV: str = "development"
+    APP_ENV: str = "development"  # development | testing | production
     DEBUG: bool = False
+    AUTH_REQUIRED: bool = True
 
-    # Security / JWT (development default generated dynamically if env unset; set SECRET_KEY in production)
-    SECRET_KEY: str = "sentinelx-dev-only-secret-change-in-production-64chars-min"
+    # Security / JWT / Encryption (ephemeral random key in dev if env unset; explicit strong keys required in production)
+    SECRET_KEY: str = Field(default_factory=lambda: secrets.token_hex(32))
+    ENCRYPTION_KEY: str = Field(default_factory=lambda: secrets.token_hex(32))
     JWT_ALGORITHM: str = "HS256"
-    ACCESS_TOKEN_EXPIRE_MINUTES: int = 60
+    JWT_ISSUER: str = "sentinelx-auth"
+    JWT_AUDIENCE: str = "sentinelx-api"
+    ACCESS_TOKEN_EXPIRE_MINUTES: int = 15
     REFRESH_TOKEN_EXPIRE_DAYS: int = 7
+    PASSWORD_RESET_EXPIRE_MINUTES: int = 30
+    EMAIL_VERIFICATION_EXPIRE_HOURS: int = 24
+    MAX_FAILED_LOGIN_ATTEMPTS: int = 5
+    ACCOUNT_LOCKOUT_MINUTES: int = 15
+    COOKIE_SECURE: bool = False
+    COOKIE_SAMESITE: str = "lax"
+    EMAIL_VERIFICATION_REQUIRED: bool = False
 
-    # Database
+    @model_validator(mode="after")
+    def validate_production_secret(self) -> "Settings":
+        env = self.APP_ENV.lower()
+        if env not in {"development", "testing", "production"}:
+            raise ValueError(f"Unsupported APP_ENV '{self.APP_ENV}'. Expected development, testing, or production.")
+        if env == "production":
+            if len(self.SECRET_KEY) < 32 or "replace-with" in self.SECRET_KEY or "dev-only" in self.SECRET_KEY:
+                raise ValueError("SECRET_KEY must be set to a strong >=32-char secret in production.")
+            if not self.AUTH_REQUIRED:
+                raise ValueError("AUTH_REQUIRED must be true in production.")
+            if "*" in self.cors_origins_list:
+                raise ValueError("Wildcard CORS_ORIGINS ('*') is prohibited in production.")
+        return self
+
+    # Database & Connection Pooling
     DATABASE_URL: str = f"sqlite:///{(_RUNTIME_DATA_DIR / 'sentinelx_local.db').as_posix()}"
     POSTGRES_HOST: str = "localhost"
     POSTGRES_PORT: int = 5432
     POSTGRES_DB: str = "sentinelx"
     POSTGRES_USER: str = "sentinelx_user"
     POSTGRES_PASSWORD: str = ""
+    DB_POOL_SIZE: int = 10
+    DB_MAX_OVERFLOW: int = 20
 
     # Redis
     REDIS_URL: str = "redis://localhost:6379/0"
@@ -61,8 +90,17 @@ class Settings(BaseSettings):
     DETECTION_WEIGHT_AUTOENCODER: float = 0.10
 
     # Monitoring
+    DEFAULT_MONITOR_INTERFACE: str = ""
     PACKET_QUEUE_MAXSIZE: int = 10_000
+    FLOW_TIMEOUT_SECONDS: float = 120.0
+    ACTIVE_FLOW_TIMEOUT_SECONDS: float = 120.0
     ALLOW_SAMPLE_MODE: bool = True
+
+    # Logging & Rotation
+    LOG_LEVEL: str = "INFO"
+    LOG_DIR: str = str(_RUNTIME_DATA_DIR / "logs")
+    LOG_MAX_BYTES: int = 5 * 1024 * 1024
+    LOG_BACKUP_COUNT: int = 5
 
     # IPS
     IPS_MODE: str = "DETECTION_ONLY"

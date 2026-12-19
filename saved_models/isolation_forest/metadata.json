@@ -1,0 +1,13 @@
+{
+  "model_type": "isolation_forest",
+  "n_estimators": 200,
+  "max_samples": 4096,
+  "threshold": -0.006931859109112462,
+  "calibration_info": {
+    "calibrated_threshold": -0.006931859109112462,
+    "validation_f1_at_threshold": 0.7460398569238631,
+    "benign_p95_signal": 0.04202686995267868,
+    "benign_median_signal": -0.0810648649930954
+  },
+  "num_features": 69
+}

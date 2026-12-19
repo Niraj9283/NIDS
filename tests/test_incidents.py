@@ -54,18 +54,8 @@ def test_isolation_forest_and_mitre_and_drift():
     assert len(summary["deviation_flags"]) >= 1
 
 
-def test_incident_lifecycle_and_new_routes(client):
-    reg = client.post(
-        "/api/auth/register",
-        json={
-            "username": "incadmin",
-            "email": "incadmin@example.com",
-            "full_name": "Incident Admin",
-            "password": "AdminPassword123",
-        },
-    )
-    assert reg.status_code == 201
-    headers = {"Authorization": f"Bearer {reg.json()['access_token']}"}
+def test_incident_lifecycle_and_new_routes(client, super_admin_headers):
+    headers = super_admin_headers
 
     # Create manual incident
     cr = client.post(

@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 
-from pydantic import BaseModel, EmailStr, Field, field_validator
+from pydantic import BaseModel, EmailStr, Field, field_validator, model_validator
 
 
 # --- Auth ---
@@ -24,12 +24,55 @@ class UserRegisterRequest(BaseModel):
 
 
 class UserLoginRequest(BaseModel):
-    username: str
+    email: Optional[EmailStr] = None
+    username: Optional[str] = None
     password: str
+
+    @model_validator(mode="after")
+    def require_email_or_username(self) -> "UserLoginRequest":
+        if not (self.email and self.email.strip()) and not (self.username and self.username.strip()):
+            raise ValueError("Email or username is required.")
+        return self
 
 
 class RefreshTokenRequest(BaseModel):
-    refresh_token: str
+    refresh_token: Optional[str] = None
+
+
+class ForgotPasswordRequest(BaseModel):
+    email: EmailStr
+
+
+class ResetPasswordRequest(BaseModel):
+    token: str = Field(min_length=16, max_length=256)
+    new_password: str = Field(min_length=8, max_length=128)
+
+    @field_validator("new_password")
+    @classmethod
+    def validate_new_password_strength(cls, v: str) -> str:
+        if not any(c.isupper() for c in v) or not any(c.isdigit() for c in v):
+            raise ValueError("Password must include at least one uppercase letter and one digit.")
+        return v
+
+
+class VerifyEmailRequest(BaseModel):
+    token: str = Field(min_length=16, max_length=256)
+
+
+class ChangePasswordRequest(BaseModel):
+    current_password: str = Field(min_length=1, max_length=128)
+    new_password: str = Field(min_length=8, max_length=128)
+
+    @field_validator("new_password")
+    @classmethod
+    def validate_change_password_strength(cls, v: str) -> str:
+        if not any(c.isupper() for c in v) or not any(c.isdigit() for c in v):
+            raise ValueError("Password must include at least one uppercase letter and one digit.")
+        return v
+
+
+class ProfileUpdateRequest(BaseModel):
+    full_name: str = Field(min_length=2, max_length=120)
 
 
 class UserResponse(BaseModel):
@@ -39,8 +82,10 @@ class UserResponse(BaseModel):
     full_name: str
     role: str
     is_active: bool
+    is_verified: bool = False
     created_at: datetime
     last_login_at: Optional[datetime] = None
+    locked_until: Optional[datetime] = None
 
     model_config = {"from_attributes": True}
 
@@ -50,12 +95,14 @@ class TokenResponse(BaseModel):
     refresh_token: str
     token_type: str = "bearer"
     expires_in: int
+    session_id: str
     user: UserResponse
 
 
 class UserRoleUpdateRequest(BaseModel):
-    role: str = Field(pattern=r"^(ADMIN|SECURITY_ANALYST|VIEWER)$")
+    role: Optional[str] = Field(default=None, pattern=r"^(SUPER_ADMIN|SECURITY_ADMIN|SECURITY_ANALYST|VIEWER)$")
     is_active: Optional[bool] = None
+    unlock: Optional[bool] = None
 
 
 # --- Detection ---
@@ -93,6 +140,15 @@ class DetectionResultResponse(BaseModel):
 class MonitoringStartRequest(BaseModel):
     interface: Optional[str] = None
     use_sample_mode: bool = False
+    bpf_filter: Optional[str] = Field(default=None, max_length=255)
+    max_queue_size: Optional[int] = Field(default=None, ge=100, le=200_000)
+    active_timeout_sec: float = Field(default=15.0, ge=1.0, le=3600.0)
+    idle_timeout_sec: float = Field(default=15.0, ge=1.0, le=3600.0)
+
+
+class MonitoringSwitchRequest(BaseModel):
+    interface: str = Field(min_length=1, max_length=128)
+    bpf_filter: Optional[str] = Field(default=None, max_length=255)
 
 
 # --- Alerts ---
@@ -113,11 +169,49 @@ class BlockIPRequest(BaseModel):
     reason: str = Field(min_length=3, max_length=255)
     duration_minutes: Optional[int] = Field(default=60, ge=1, le=43200)
     confirmed: bool = False
+    override_private: bool = False
 
 
 class UnblockIPRequest(BaseModel):
     ip_address: str = Field(min_length=3, max_length=64)
     confirmed: bool = True
+
+
+class PreventionRequestCreate(BaseModel):
+    target_ip: str = Field(min_length=3, max_length=64)
+    incident_id: Optional[int] = None
+    detection_evidence: Dict[str, Any] = Field(default_factory=dict)
+    threat_severity: str = Field(default="HIGH", pattern=r"^(LOW|MEDIUM|HIGH|CRITICAL)$")
+    model_confidence: float = Field(default=0.85, ge=0.0, le=1.0)
+    proposed_action: str = Field(default="BLOCK_IP", pattern=r"^(BLOCK_IP)$")
+    reason: str = Field(min_length=3, max_length=255)
+    duration_minutes: int = Field(default=60, ge=1, le=43200)
+
+
+class PreventionApprovalRequest(BaseModel):
+    confirmed: bool = True
+    override_private: bool = False
+
+
+class PreventionRejectRequest(BaseModel):
+    reason: str = Field(min_length=3, max_length=255)
+
+
+class PreventionModeRequest(BaseModel):
+    ips_mode: str = Field(
+        pattern=r"^(DETECTION_ONLY|SIMULATION|APPROVAL_REQUIRED|POLICY_CONTROLLED_AUTOMATION|ALERT_ONLY|MANUAL_PREVENTION|CONTROLLED_AUTOMATIC_PREVENTION)$"
+    )
+
+
+class EmergencyToggleRequest(BaseModel):
+    disabled: bool
+    reason: str = Field(default="Emergency operator override", min_length=3, max_length=255)
+    rollback_active_blocks: bool = False
+
+
+class AllowlistUpdateRequest(BaseModel):
+    ip_address: str = Field(min_length=3, max_length=64)
+    action: str = Field(default="ADD", pattern=r"^(ADD|REMOVE)$")
 
 
 # --- Reports ---
@@ -145,7 +239,10 @@ class AutoencoderThresholdUpdate(BaseModel):
 
 # --- Settings ---
 class SettingsUpdateRequest(BaseModel):
-    ips_mode: Optional[str] = Field(default=None, pattern=r"^(DETECTION_ONLY|ALERT_ONLY|MANUAL_PREVENTION|CONTROLLED_AUTOMATIC_PREVENTION)$")
+    ips_mode: Optional[str] = Field(
+        default=None,
+        pattern=r"^(DETECTION_ONLY|SIMULATION|APPROVAL_REQUIRED|POLICY_CONTROLLED_AUTOMATION|ALERT_ONLY|MANUAL_PREVENTION|CONTROLLED_AUTOMATIC_PREVENTION)$",
+    )
     weight_xgboost: Optional[float] = Field(default=None, ge=0.0, le=1.0)
     weight_ft_transformer: Optional[float] = Field(default=None, ge=0.0, le=1.0)
     weight_lstm: Optional[float] = Field(default=None, ge=0.0, le=1.0)
@@ -169,10 +266,12 @@ class IncidentCreateRequest(BaseModel):
 class IncidentUpdateRequest(BaseModel):
     status: Optional[str] = Field(
         default=None,
-        pattern=r"^(OPEN|INVESTIGATING|CONTAINMENT_PENDING|CONTAINED|RESOLVED|CLOSED)$",
+        pattern=r"^(NEW|OPEN|TRIAGED|INVESTIGATING|CONTAINMENT_PENDING|CONTAINED|RESOLVED|CLOSED|FALSE_POSITIVE)$",
     )
     severity: Optional[str] = Field(default=None, pattern=r"^(INFORMATIONAL|LOW|MEDIUM|HIGH|CRITICAL)$")
     assigned_to_id: Optional[int] = None
+    resolution_reason: Optional[str] = Field(default=None, max_length=255)
+    version: Optional[int] = None
 
 
 class IncidentNoteRequest(BaseModel):

@@ -1,16 +1,36 @@
 import React from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { Activity, Cpu, Database, HardDrive, Server } from 'lucide-react'
-import { api } from '../services/api'
+import { Cpu, Database, Gauge, HardDrive, Server } from 'lucide-react'
+import {
+  CartesianGrid,
+  Legend,
+  Line,
+  LineChart,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts'
+import { api, extractErrorMessage } from '../services/api'
 import { formatTimestamp } from '../utils/formatters'
 import { PageHeader } from '../components/common/PageHeader'
 import { MetricCard } from '../components/common/MetricCard'
 import { StatusBadge } from '../components/common/SeverityBadge'
+import { ErrorBanner } from '../components/common/EmptyState'
+import { ChartContainer } from '../components/charts/ChartContainer'
 
 interface SystemHealthPayload {
+  overall_status: string
   backend_status: string
   database_status: string
+  packet_capture_status: string
+  flow_worker_status: string
+  ai_inference_status: string
   websocket_connections: { total: number; monitoring: number; alerts: number; dashboard: number }
+  queue_utilization_pct: number
+  processing_throughput_pps: number
+  api_response_time_ms: { avg_ms: number; p95_ms: number; samples: number }
+  inference_latency_ms: number
   capture_worker: {
     health: string
     worker_status: string
@@ -29,6 +49,11 @@ interface SystemMetricsPayload {
   memory_total_mb: number
   memory_used_mb: number
   memory_percent: number
+  disk_total_gb: number
+  disk_used_gb: number
+  disk_percent: number
+  api_response_time_ms: { avg_ms: number; p95_ms: number }
+  processing_throughput_pps: number
   gpu: { cuda_available: boolean; device_name?: string | null }
 }
 
@@ -43,6 +68,23 @@ export const SystemHealth: React.FC = () => {
     queryFn: async () => (await api.get<SystemMetricsPayload>('/api/system/metrics')).data,
     refetchInterval: 5000,
   })
+  const historyQ = useQuery({
+    queryKey: ['system-performance-history'],
+    queryFn: async () =>
+      (
+        await api.get<{
+          items: Array<{
+            timestamp: string
+            cpu_percent: number
+            memory_percent: number
+            disk_percent: number
+            queue_utilization_pct: number
+            api_avg_ms: number
+          }>
+        }>('/api/system/performance-history')
+      ).data,
+    refetchInterval: 10000,
+  })
   const logsQ = useQuery({
     queryKey: ['system-logs'],
     queryFn: async () =>
@@ -55,45 +97,91 @@ export const SystemHealth: React.FC = () => {
 
   const h = healthQ.data
   const m = metricsQ.data
+  const hist = historyQ.data?.items || []
 
   return (
     <div className="space-y-5">
       <PageHeader
         title="System Health & Diagnostics"
-        subtitle="Real-time telemetry across backend, database, packet capture worker, WebSockets, AI model manager, and host hardware"
+        subtitle="Real-time telemetry across backend, database, packet capture, workers, WebSockets, disk, latency, and AI models"
+        meta={
+          h && (
+            <StatusBadge
+              status={
+                h.overall_status === 'HEALTHY'
+                  ? 'AVAILABLE'
+                  : h.overall_status === 'DEGRADED'
+                    ? 'SUSPICIOUS'
+                    : 'CRITICAL'
+              }
+            />
+          )
+        }
       />
+
+      {healthQ.isError && (
+        <ErrorBanner
+          message={extractErrorMessage(healthQ.error, 'Failed to load system health')}
+          onRetry={() => {
+            healthQ.refetch()
+            metricsQ.refetch()
+          }}
+        />
+      )}
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
         <MetricCard
-          label="Backend & Database"
-          value={`${h?.backend_status || '—'} / ${h?.database_status || '—'}`}
+          label="Overall / Database"
+          value={`${h?.overall_status || '—'} / ${h?.database_status || '—'}`}
+          description={`Capture: ${h?.packet_capture_status || 'STOPPED'} • Worker: ${h?.flow_worker_status || 'IDLE'}`}
           icon={Database}
-          tone={h?.database_status === 'CONNECTED' ? 'success' : 'critical'}
+          tone={h?.overall_status === 'HEALTHY' ? 'success' : h?.overall_status === 'DEGRADED' ? 'warning' : 'critical'}
           loading={healthQ.isLoading}
         />
         <MetricCard
           label={`CPU Utilization (${m?.cpu_cores ?? '—'} cores)`}
           value={m ? `${m.cpu_percent.toFixed(1)}%` : '—'}
+          description={m ? `Disk: ${m.disk_percent.toFixed(1)}% (${m.disk_used_gb}/${m.disk_total_gb} GB)` : undefined}
           icon={Cpu}
           tone="accent"
           loading={metricsQ.isLoading}
         />
         <MetricCard
-          label="Memory Usage"
-          value={m ? `${m.memory_percent.toFixed(1)}%` : '—'}
-          description={m ? `${m.memory_used_mb.toFixed(0)} / ${m.memory_total_mb.toFixed(0)} MB` : undefined}
+          label="Memory & Queue"
+          value={m ? `${m.memory_percent.toFixed(1)}% RAM` : '—'}
+          description={`Queue: ${h?.queue_utilization_pct?.toFixed(1) ?? '0.0'}% • Throughput: ${h?.processing_throughput_pps?.toFixed(1) ?? '0.0'} pps`}
           icon={HardDrive}
           tone="cyan"
           loading={metricsQ.isLoading}
         />
         <MetricCard
-          label="WebSocket Clients"
-          value={h?.websocket_connections?.total ?? 0}
-          description={`Capture: ${h?.capture_worker?.health || 'IDLE'}`}
-          icon={Activity}
+          label="API & Inference Latency"
+          value={h ? `${h.api_response_time_ms.avg_ms.toFixed(1)} ms` : '—'}
+          description={`P95 API: ${h?.api_response_time_ms.p95_ms.toFixed(1) ?? '0.0'} ms • ML: ${h?.inference_latency_ms ?? 0} ms • WS: ${h?.websocket_connections?.total ?? 0}`}
+          icon={Gauge}
           tone="success"
         />
       </div>
+
+      {hist.length > 0 && (
+        <ChartContainer title="Historical System Performance" subtitle="Rolling CPU, RAM, Disk, and Queue utilization snapshots">
+          <div className="h-56 w-full">
+            <ResponsiveContainer width="100%" height="100%">
+              <LineChart data={hist.slice(-30)} margin={{ top: 8, right: 12, left: -12, bottom: 0 }}>
+                <CartesianGrid strokeDasharray="3 3" stroke="#232732" vertical={false} />
+                <XAxis dataKey="timestamp" tickFormatter={(v) => String(v).slice(11, 19)} stroke="#6B7280" tick={{ fontSize: 10, fill: '#9CA3AF' }} />
+                <YAxis domain={[0, 100]} stroke="#6B7280" tick={{ fontSize: 11, fill: '#6B7280' }} />
+                <Tooltip contentStyle={{ backgroundColor: '#1C2028', borderColor: '#2F3543', borderRadius: '6px', fontSize: 12, color: '#ECEEF2' }} />
+                <Legend wrapperStyle={{ fontSize: 11 }} />
+                <Line type="monotone" dataKey="cpu_percent" stroke="#5E6AD2" strokeWidth={2} dot={false} name="CPU %" />
+                <Line type="monotone" dataKey="memory_percent" stroke="#2DD4BF" strokeWidth={2} dot={false} name="RAM %" />
+                <Line type="monotone" dataKey="disk_percent" stroke="#FBBF24" strokeWidth={1.5} dot={false} name="Disk %" />
+                <Line type="monotone" dataKey="queue_utilization_pct" stroke="#F43F5E" strokeWidth={1.5} dot={false} name="Queue %" />
+              </LineChart>
+            </ResponsiveContainer>
+          </div>
+        </ChartContainer>
+      )}
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         <div className="soc-card p-4 space-y-3 text-[12px]">

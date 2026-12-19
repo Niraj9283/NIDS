@@ -1,7 +1,9 @@
 import React, { useMemo, useState } from 'react'
-import { useQuery } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Activity, Globe, Network, Waves } from 'lucide-react'
-import { api } from '../services/api'
+import { api, extractErrorMessage } from '../services/api'
+import { useAuth } from '../context/AuthContext'
+import { useToast } from '../components/common/ToastContext'
 import { formatTimestamp } from '../utils/formatters'
 import { PageHeader } from '../components/common/PageHeader'
 import { MetricCard } from '../components/common/MetricCard'
@@ -9,7 +11,7 @@ import { SearchBar, TimeRangeSelector } from '../components/common/Controls'
 import { ChartContainer } from '../components/charts/ChartContainer'
 import { DistributionPieChart } from '../components/charts/TrafficCharts'
 import { DataTable } from '../components/tables/DataTable'
-import { EmptyState } from '../components/common/EmptyState'
+import { EmptyState, ErrorBanner } from '../components/common/EmptyState'
 
 interface WindowSummary {
   window: string
@@ -24,8 +26,12 @@ interface WindowSummary {
 }
 
 export const BehaviourAnalysis: React.FC = () => {
+  const { isAnalystOrAdmin } = useAuth()
+  const { notify } = useToast()
+  const queryClient = useQueryClient()
   const [windowKey, setWindowKey] = useState('1m')
   const [hostSearch, setHostSearch] = useState('')
+  const [error, setError] = useState<string | null>(null)
 
   const ovQ = useQuery({
     queryKey: ['behaviour-overview', windowKey],
@@ -89,10 +95,14 @@ export const BehaviourAnalysis: React.FC = () => {
               { label: '30s', value: '30s' },
               { label: '1m', value: '1m' },
               { label: '5m', value: '5m' },
+              { label: '1h', value: '1h' },
+              { label: '24h', value: '24h' },
             ]}
           />
         }
       />
+
+      {error && <ErrorBanner message={error} onDismiss={() => setError(null)} />}
 
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
         <MetricCard label={`Window Flows (${windowKey})`} value={w?.total_flows ?? 0} icon={Waves} tone="accent" />
@@ -134,6 +144,45 @@ export const BehaviourAnalysis: React.FC = () => {
                       <span className="text-[12px] text-[#FCD34D]">{h.deviation_flags.join('; ')}</span>
                     ) : (
                       <span className="text-[12px] text-[#6EE7B7]">Within baseline</span>
+                    ),
+                },
+                {
+                  key: 'actions',
+                  header: 'Lifecycle',
+                  render: (h) =>
+                    isAnalystOrAdmin ? (
+                      <div className="flex gap-1.5 text-[11px]">
+                        <button
+                          onClick={async () => {
+                            try {
+                              await api.post(`/api/behaviour/baselines/${encodeURIComponent(h.host_ip)}/freeze`)
+                              notify({ type: 'info', title: 'Baseline Frozen', message: h.host_ip })
+                              queryClient.invalidateQueries({ queryKey: ['behaviour-hosts'] })
+                            } catch (err) {
+                              setError(extractErrorMessage(err, 'Failed to freeze baseline'))
+                            }
+                          }}
+                          className="px-2 py-0.5 rounded bg-[#1C2028] border border-[#2F3543] text-[#9CA3AF] hover:text-[#ECEEF2]"
+                        >
+                          Freeze
+                        </button>
+                        <button
+                          onClick={async () => {
+                            try {
+                              await api.post(`/api/behaviour/baselines/${encodeURIComponent(h.host_ip)}/approve`)
+                              notify({ type: 'success', title: 'Baseline Approved', message: h.host_ip })
+                              queryClient.invalidateQueries({ queryKey: ['behaviour-hosts'] })
+                            } catch (err) {
+                              setError(extractErrorMessage(err, 'Failed to approve baseline'))
+                            }
+                          }}
+                          className="px-2 py-0.5 rounded bg-[#2DD4BF]/15 text-[#2DD4BF]"
+                        >
+                          Approve
+                        </button>
+                      </div>
+                    ) : (
+                      <span className="text-[11px] text-[#6B7280]">Read-only</span>
                     ),
                 },
               ]}

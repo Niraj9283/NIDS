@@ -39,6 +39,13 @@ class _FlowState:
     init_win_bwd: int = -1
     act_data_pkt_fwd: int = 0
     min_seg_size_fwd: int = 0
+    fwd_max_seq: int = -1
+    bwd_max_seq: int = -1
+    fwd_seen_seqs: set = field(default_factory=set)
+    bwd_seen_seqs: set = field(default_factory=set)
+    retransmission_count: int = 0
+    out_of_order_count: int = 0
+    fragment_count: int = 0
     active_durations: List[float] = field(default_factory=list)
     idle_durations: List[float] = field(default_factory=list)
     _active_start: float = 0.0
@@ -60,7 +67,8 @@ def _safe_stats(values: List[float]) -> Tuple[float, float, float, float]:
 def _iats_us(timestamps: List[float]) -> List[float]:
     if len(timestamps) < 2:
         return []
-    arr = np.diff(np.asarray(timestamps, dtype=np.float64)) * 1_000_000.0
+    ordered = np.sort(np.asarray(timestamps, dtype=np.float64))
+    arr = np.diff(ordered) * 1_000_000.0
     return np.maximum(arr, 0.0).tolist()
 
 
@@ -71,9 +79,12 @@ class FlowExtractor:
         self,
         flow_timeout_sec: float = 120.0,
         idle_split_sec: float = 5.0,
+        idle_timeout_sec: Optional[float] = None,
         max_active_flows: int = 50_000,
     ) -> None:
         self.flow_timeout_sec = flow_timeout_sec
+        self.active_timeout_sec = flow_timeout_sec
+        self.idle_timeout_sec = idle_timeout_sec if idle_timeout_sec is not None else flow_timeout_sec
         self.idle_split_sec = idle_split_sec
         self.max_active_flows = max_active_flows
         self._active_flows: Dict[Tuple[str, str, int, int, str], _FlowState] = {}
@@ -89,21 +100,40 @@ class FlowExtractor:
         rev = (pkt.dst_ip, pkt.src_ip, pkt.dst_port, pkt.src_port, pkt.protocol)
         return (fwd, True) if fwd <= rev else (rev, False)
 
+    def active_flows_snapshot(self, limit: int = 100) -> List[Dict[str, object]]:
+        """Return a bounded snapshot of currently active flows for live monitoring UI."""
+        rows: List[Dict[str, object]] = []
+        for f in sorted(self._active_flows.values(), key=lambda x: x.last_ts, reverse=True)[:limit]:
+            rows.append(
+                {
+                    "source_ip": f.src_ip,
+                    "destination_ip": f.dst_ip,
+                    "source_port": f.src_port,
+                    "destination_port": f.dst_port,
+                    "protocol": f.protocol,
+                    "packet_count": len(f.fwd_sizes) + len(f.bwd_sizes),
+                    "total_bytes": int(sum(f.fwd_sizes) + sum(f.bwd_sizes)),
+                    "duration_us": round(max(0.0, (f.last_ts - f.start_ts) * 1_000_000.0), 1),
+                    "retransmissions": f.retransmission_count,
+                    "out_of_order": f.out_of_order_count,
+                    "fragments": f.fragment_count,
+                }
+            )
+        return rows
+
     def ingest_packet(self, pkt: PacketRecord) -> List[Dict[str, object]]:
         """Add packet to flow table and return any completed flows (FIN/RST or timeout)."""
-        key_fwd = (pkt.src_ip, pkt.dst_ip, pkt.src_port, pkt.dst_port, pkt.protocol)
-        key_rev = (pkt.dst_ip, pkt.src_ip, pkt.dst_port, pkt.src_port, pkt.protocol)
-
+        active_key, _ = self._canonical_key(pkt)
         completed: List[Dict[str, object]] = []
 
-        if key_fwd in self._active_flows:
-            flow = self._active_flows[key_fwd]
-            is_forward = True
-            active_key = key_fwd
-        elif key_rev in self._active_flows:
-            flow = self._active_flows[key_rev]
-            is_forward = False
-            active_key = key_rev
+        if active_key in self._active_flows:
+            flow = self._active_flows[active_key]
+            is_forward = (
+                pkt.src_ip == flow.src_ip
+                and pkt.dst_ip == flow.dst_ip
+                and pkt.src_port == flow.src_port
+                and pkt.dst_port == flow.dst_port
+            )
         else:
             # Enforce bounded flow table memory limit by evicting oldest flow if full
             if len(self._active_flows) >= self.max_active_flows:
@@ -119,12 +149,13 @@ class FlowExtractor:
                 start_ts=pkt.timestamp,
                 last_ts=pkt.timestamp,
             )
-            self._active_flows[key_fwd] = flow
+            self._active_flows[active_key] = flow
             is_forward = True
-            active_key = key_fwd
 
-        # If flow timed out before this packet, emit old flow and start a fresh one
-        if pkt.timestamp - flow.start_ts > self.flow_timeout_sec:
+        # Active or idle timeout exceeded before this packet -> finalize old flow and start a fresh one
+        if (pkt.timestamp - flow.start_ts > self.active_timeout_sec) or (
+            pkt.timestamp - flow.last_ts > self.idle_timeout_sec
+        ):
             completed.append(self._finalize_flow(flow))
             flow = _FlowState(
                 src_ip=pkt.src_ip,
@@ -138,14 +169,20 @@ class FlowExtractor:
             self._active_flows[active_key] = flow
             is_forward = True
 
-        # Active/Idle tracking
-        gap = pkt.timestamp - flow._active_last
+        # Active/Idle tracking & out-of-order timestamp handling
+        if pkt.timestamp < flow.last_ts:
+            flow.out_of_order_count += 1
+        flow.start_ts = min(flow.start_ts, pkt.timestamp)
+        gap = max(0.0, pkt.timestamp - flow._active_last)
         if gap > self.idle_split_sec:
             flow.active_durations.append(max(0.0, (flow._active_last - flow._active_start) * 1_000_000.0))
             flow.idle_durations.append(gap * 1_000_000.0)
             flow._active_start = pkt.timestamp
-        flow._active_last = pkt.timestamp
+        flow._active_last = max(flow._active_last, pkt.timestamp)
         flow.last_ts = max(flow.last_ts, pkt.timestamp)
+
+        if pkt.is_fragment:
+            flow.fragment_count += 1
 
         flow.all_timestamps.append(pkt.timestamp)
         flow.all_sizes.append(pkt.payload_len)
@@ -164,6 +201,14 @@ class FlowExtractor:
                 flow.init_win_fwd = pkt.tcp_window
             if pkt.payload_len > 0:
                 flow.act_data_pkt_fwd += 1
+                if pkt.protocol == "TCP" and pkt.tcp_seq > 0:
+                    if pkt.tcp_seq in flow.fwd_seen_seqs:
+                        flow.retransmission_count += 1
+                    else:
+                        flow.fwd_seen_seqs.add(pkt.tcp_seq)
+                        if flow.fwd_max_seq >= 0 and pkt.tcp_seq < flow.fwd_max_seq:
+                            flow.out_of_order_count += 1
+                        flow.fwd_max_seq = max(flow.fwd_max_seq, pkt.tcp_seq)
             if flow.min_seg_size_fwd == 0 or (pkt.header_len > 0 and pkt.header_len < flow.min_seg_size_fwd):
                 flow.min_seg_size_fwd = pkt.header_len
         else:
@@ -174,6 +219,14 @@ class FlowExtractor:
             flow.bwd_urg_flags += int(pkt.tcp_flags.get("URG", 0))
             if flow.init_win_bwd < 0 and pkt.tcp_window > 0:
                 flow.init_win_bwd = pkt.tcp_window
+            if pkt.payload_len > 0 and pkt.protocol == "TCP" and pkt.tcp_seq > 0:
+                if pkt.tcp_seq in flow.bwd_seen_seqs:
+                    flow.retransmission_count += 1
+                else:
+                    flow.bwd_seen_seqs.add(pkt.tcp_seq)
+                    if flow.bwd_max_seq >= 0 and pkt.tcp_seq < flow.bwd_max_seq:
+                        flow.out_of_order_count += 1
+                    flow.bwd_max_seq = max(flow.bwd_max_seq, pkt.tcp_seq)
 
         # Close TCP flow on FIN or RST
         if pkt.tcp_flags.get("FIN", 0) == 1 or pkt.tcp_flags.get("RST", 0) == 1:
@@ -183,12 +236,14 @@ class FlowExtractor:
         return completed
 
     def flush_expired(self, current_ts: Optional[float] = None) -> List[Dict[str, object]]:
-        """Flush all flows exceeding flow_timeout_sec."""
+        """Flush all flows exceeding idle_timeout_sec or active_timeout_sec."""
         import time
 
         now = current_ts if current_ts is not None else time.time()
         expired_keys = [
-            k for k, f in self._active_flows.items() if (now - f.last_ts) >= self.flow_timeout_sec
+            k
+            for k, f in self._active_flows.items()
+            if (now - f.last_ts) >= self.idle_timeout_sec or (now - f.start_ts) >= self.active_timeout_sec
         ]
         results = [self._finalize_flow(self._active_flows.pop(k)) for k in expired_keys]
         return results
@@ -318,5 +373,8 @@ class FlowExtractor:
             "fwd_bytes": int(fwd_bytes),
             "bwd_bytes": int(bwd_bytes),
             "duration_us": duration_us,
+            "retransmissions": flow.retransmission_count,
+            "out_of_order": flow.out_of_order_count,
+            "fragments": flow.fragment_count,
             "features": ordered_features,
         }

@@ -28,6 +28,7 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
 
     monkeypatch.setenv("DATABASE_URL", f"sqlite:///{db_file.as_posix()}")
     monkeypatch.setenv("REPORTS_DIR", str(reports_dir))
+    monkeypatch.setenv("AUTH_REQUIRED", "true")
 
     from backend.app.config import get_settings
 
@@ -54,9 +55,12 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(connection, "engine", test_engine)
     monkeypatch.setattr(connection, "SessionLocal", TestSessionLocal)
 
+    from backend.app import cli
     from backend.app.routes import auth, monitoring
 
     monkeypatch.setattr(monitoring, "SessionLocal", TestSessionLocal)
+    monkeypatch.setattr(cli, "SessionLocal", TestSessionLocal)
+    monkeypatch.setattr(cli, "init_db", lambda: connection.Base.metadata.create_all(bind=test_engine))
 
     connection.Base.metadata.create_all(bind=test_engine)
 
@@ -78,3 +82,22 @@ def client(tmp_path: Path, monkeypatch: pytest.MonkeyPatch):
         yield tc
 
     get_settings.cache_clear()
+
+
+@pytest.fixture()
+def super_admin_headers(client):
+    """Provision a SUPER_ADMIN via CLI and return Bearer auth headers."""
+    from backend.app.cli import create_super_admin
+
+    create_super_admin(
+        username="superadmin",
+        email="superadmin@example.com",
+        full_name="Test Super Admin",
+        password="SuperAdminPassword123",
+    )
+    res = client.post(
+        "/api/auth/login",
+        json={"email": "superadmin@example.com", "password": "SuperAdminPassword123"},
+    )
+    assert res.status_code == 200
+    return {"Authorization": f"Bearer {res.json()['access_token']}"}

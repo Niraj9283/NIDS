@@ -206,3 +206,37 @@ npm run build
 - **Windows Smart App Control**: On Windows 11 systems with Smart App Control (`VerifiedAndReputablePolicyState = 1`), unsigned native extensions in newer wheels (such as `torch+cu126`'s `c10_cuda.dll`, `pyarrow._compute`, or `psycopg-binary` `pq.dll`) may be blocked. Use `torch==2.6.0+cpu`, pure-Python `sqlalchemy==2.0.38` (`--no-binary sqlalchemy`), `pandas==2.3.3`, and `pg8000` on Windows, or run the Docker Linux containers for CUDA/PostgreSQL native extensions.
 - **External Threat Intelligence**: AbuseIPDB and VirusTotal lookups require API keys in `.env` and intentionally skip private/loopback IP ranges.
 - **Dataset Availability**: Only datasets placed in `datasets/raw/` (or `MachineLearningCVE/`) can be trained and evaluated locally.
+
+---
+
+## 13. Windows Scripts, Docker, and Database Backup / Restore
+
+### Windows Convenience Scripts
+```powershell
+# 1. First-time setup (venv, Python deps, Npcap check, .env, Alembic migrations, frontend deps)
+powershell -ExecutionPolicy Bypass -File .\scripts\setup_windows.ps1
+
+# 2. Provision initial SUPER_ADMIN (prompts securely for password)
+.\.venv\Scripts\python.exe -m backend.app.cli create-super-admin --username admin --email admin@example.com
+
+# 3. Start backend (127.0.0.1:8000) and frontend (localhost:5173)
+powershell -ExecutionPolicy Bypass -File .\scripts\start_windows.ps1
+```
+
+### Database Backup & Restore
+```powershell
+# Create atomic SQLite backup (or pg_dump for PostgreSQL)
+.\.venv\Scripts\python.exe -m backend.app.cli backup-db --output .\backups\sentinelx_backup.db
+
+# Restore from backup
+.\.venv\Scripts\python.exe -m backend.app.cli restore-db --input .\backups\sentinelx_backup.db
+```
+
+### Docker Deployment
+```powershell
+cp .env.example .env
+# Set strong SECRET_KEY, POSTGRES_PASSWORD, and APP_ENV=production in .env
+docker compose up -d --build
+```
+Note: Containerized deployments run with isolated container networking by default and cannot capture physical host NIC traffic unless explicitly configured on Linux with `network_mode: host` and `NET_RAW` / `NET_ADMIN` capabilities.
+

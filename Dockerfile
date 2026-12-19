@@ -21,7 +21,7 @@ COPY database/ ./database/
 COPY saved_models/ ./saved_models/
 COPY datasets/samples/ ./datasets/samples/
 
-RUN mkdir -p /app/reports /app/datasets/raw /app/datasets/processed
+RUN mkdir -p /app/reports /app/datasets/raw /app/datasets/processed /app/logs
 
 EXPOSE 8000
 

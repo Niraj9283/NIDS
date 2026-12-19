@@ -46,18 +46,8 @@ def test_ip_blocker_safeguards_and_modes():
     assert "203.0.113.45" not in adapter.list_rules()
 
 
-def test_prevention_api_and_sql_injection_resistance(client):
-    reg = client.post(
-        "/api/auth/register",
-        json={
-            "username": "ipsadmin",
-            "email": "ips@example.com",
-            "full_name": "IPS Admin",
-            "password": "AdminPassword123",
-        },
-    )
-    token = reg.json()["access_token"]
-    headers = {"Authorization": f"Bearer {token}"}
+def test_prevention_api_and_sql_injection_resistance(client, super_admin_headers):
+    headers = super_admin_headers
 
     # Default mode is DETECTION_ONLY -> block rejected with 403
     blocked_default = client.post(

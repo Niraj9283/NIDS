@@ -2,17 +2,24 @@
 
 from __future__ import annotations
 
+import json
 import logging
+from logging.handlers import RotatingFileHandler
+import time
+import uuid
 from contextlib import asynccontextmanager
+from datetime import datetime, timezone
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from backend.app.config import get_settings
+from backend.app.database import connection
 from backend.app.database.connection import init_db
+from backend.app.dependencies import authenticate_websocket
 from backend.app.middleware.rate_limit import RateLimitMiddleware
 from backend.app.middleware.security import SecurityHeadersMiddleware
 from backend.app.routes import (
@@ -20,6 +27,7 @@ from backend.app.routes import (
     analytics,
     auth,
     behaviour,
+    campaigns,
     dashboard,
     datasets,
     detection,
@@ -31,25 +39,87 @@ from backend.app.routes import (
     settings as settings_route,
     system,
     threat_intelligence,
+    unknown_threats,
 )
+from backend.app.observability import record_api_latency_ms, redact_sensitive_text, request_id_var
 from backend.app.services.model_manager import model_manager
 from backend.app.websocket.manager import ws_manager
 
-logging.basicConfig(
-    level=logging.INFO,
-    format="%(asctime)s | %(levelname)s | %(name)s | %(message)s",
-)
+class StructuredJsonFormatter(logging.Formatter):
+    """Formats log records as single-line structured JSON for SOC log aggregation."""
+
+    def format(self, record: logging.LogRecord) -> str:
+        ctx = getattr(record, "context", None)
+        payload = {
+            "timestamp": datetime.now(timezone.utc).isoformat(),
+            "severity": record.levelname,
+            "level": record.levelname,
+            "component": record.name,
+            "logger": record.name,
+            "error_category": getattr(record, "error_category", "APPLICATION" if record.levelno >= logging.ERROR else "OPERATIONAL"),
+            "request_id": request_id_var.get(),
+            "message": redact_sensitive_text(record.getMessage()),
+        }
+        if isinstance(ctx, dict):
+            safe_ctx = {
+                k: ("[REDACTED]" if any(s in str(k).lower() for s in ("password", "token", "secret", "key")) else v)
+                for k, v in ctx.items()
+            }
+            payload["context"] = safe_ctx
+        if record.exc_info:
+            payload["exception"] = redact_sensitive_text(self.formatException(record.exc_info))
+        return json.dumps(payload, default=str)
+
+
+def _configure_logging() -> None:
+    cfg = get_settings()
+    root = logging.getLogger()
+    log_dir = Path(cfg.LOG_DIR)
+    log_dir.mkdir(parents=True, exist_ok=True)
+    if not root.handlers:
+        stream_handler = logging.StreamHandler()
+        stream_handler.setFormatter(StructuredJsonFormatter())
+        root.addHandler(stream_handler)
+    else:
+        for h in root.handlers:
+            h.setFormatter(StructuredJsonFormatter())
+    if not any(isinstance(h, RotatingFileHandler) for h in root.handlers):
+        file_handler = RotatingFileHandler(
+            log_dir / "sentinelx.log",
+            maxBytes=cfg.LOG_MAX_BYTES,
+            backupCount=cfg.LOG_BACKUP_COUNT,
+            encoding="utf-8",
+        )
+        file_handler.setFormatter(StructuredJsonFormatter())
+        root.addHandler(file_handler)
+    level = getattr(logging, cfg.LOG_LEVEL.upper(), logging.INFO)
+    root.setLevel(level)
+
+
+_configure_logging()
 logger = logging.getLogger("sentinelx")
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    cfg = get_settings()
     init_db()
     avail = model_manager.load_all()
-    logger.info("SentinelX started. Model availability: %s", avail)
+    logger.info(
+        "SentinelX started (env=%s, auth_required=%s). Model availability: %s",
+        cfg.APP_ENV,
+        cfg.AUTH_REQUIRED,
+        avail,
+    )
     yield
-    if monitoring.monitor_controller.status == "RUNNING":
+    if monitoring.monitor_controller.status in {"RUNNING", "PAUSED"}:
         await monitoring.monitor_controller.stop()
+    try:
+        from backend.app.database.connection import engine
+
+        engine.dispose()
+    except Exception as exc:
+        logger.warning("Database engine dispose warning on shutdown: %s", exc)
     logger.info("SentinelX shutdown complete.")
 
 
@@ -72,6 +142,20 @@ def create_app() -> FastAPI:
     app.add_middleware(SecurityHeadersMiddleware)
     app.add_middleware(RateLimitMiddleware)
 
+    @app.middleware("http")
+    async def request_observability_middleware(request: Request, call_next):
+        req_id = request.headers.get("X-Request-ID") or uuid.uuid4().hex[:12]
+        token = request_id_var.set(req_id)
+        t0 = time.perf_counter()
+        try:
+            response = await call_next(request)
+        finally:
+            elapsed_ms = (time.perf_counter() - t0) * 1000.0
+            record_api_latency_ms(elapsed_ms)
+            request_id_var.reset(token)
+        response.headers["X-Request-ID"] = req_id
+        return response
+
     # REST routers
     app.include_router(auth.router)
     app.include_router(dashboard.router)
@@ -86,7 +170,9 @@ def create_app() -> FastAPI:
     app.include_router(settings_route.router)
     app.include_router(datasets.router)
     app.include_router(behaviour.router)
+    app.include_router(campaigns.router)
     app.include_router(threat_intelligence.router)
+    app.include_router(unknown_threats.router)
     app.include_router(system.router)
 
     @app.get("/api/health", tags=["Health"])
@@ -99,9 +185,19 @@ def create_app() -> FastAPI:
         }
 
     async def _ws_loop(channel: str, websocket: WebSocket) -> None:
+        db = connection.SessionLocal()
+        try:
+            user = authenticate_websocket(websocket, db)
+        finally:
+            db.close()
+
+        if user is None:
+            await websocket.close(code=4401, reason="Authentication required")
+            return
+
         await ws_manager.connect(channel, websocket)
         try:
-            await websocket.send_json({"channel": channel, "event": "connected"})
+            await websocket.send_json({"channel": channel, "event": "connected", "user": user.username})
             while True:
                 # Keep socket open and echo client pings
                 msg = await websocket.receive_text()
@@ -109,7 +205,8 @@ def create_app() -> FastAPI:
                     await websocket.send_json({"channel": channel, "event": "pong"})
         except WebSocketDisconnect:
             ws_manager.disconnect(channel, websocket)
-        except Exception:
+        except Exception as exc:
+            logger.warning("WebSocket loop closed with error on channel=%s: %s", channel, exc)
             ws_manager.disconnect(channel, websocket)
 
     @app.websocket("/ws/monitoring")

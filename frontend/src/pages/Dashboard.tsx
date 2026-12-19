@@ -37,17 +37,17 @@ import type { DashboardOverview, DetectionRecord, IncidentItem, ModelStatusItem 
 
 const TIME_OPTIONS = [
   { label: '1m', value: '1' },
-  { label: '5m', value: '1' },
-  { label: '15m', value: '1' },
-  { label: '1h', value: '1' },
-  { label: '24h', value: '24' },
+  { label: '5m', value: '5' },
+  { label: '15m', value: '15' },
+  { label: '1h', value: '60' },
+  { label: '24h', value: '1440' },
 ]
 
 export const Dashboard: React.FC = () => {
   const queryClient = useQueryClient()
   const navigate = useNavigate()
   const [timeRangeLabel, setTimeRangeLabel] = useState('24h')
-  const [hoursParam, setHoursParam] = useState('24')
+  const [minutesParam, setMinutesParam] = useState('1440')
   const [selectedEvent, setSelectedEvent] = useState<DetectionRecord | null>(null)
 
   const overviewQ = useQuery({
@@ -57,12 +57,12 @@ export const Dashboard: React.FC = () => {
   })
 
   const trafficQ = useQuery({
-    queryKey: ['dashboard-traffic', hoursParam],
+    queryKey: ['dashboard-traffic', minutesParam],
     queryFn: async () =>
       (
         await api.get<{
           series: Array<{ timestamp: string; benign: number; suspicious: number; malicious: number }>
-        }>(`/api/dashboard/traffic?hours=${hoursParam}`)
+        }>(`/api/dashboard/traffic?minutes=${minutesParam}`)
       ).data,
   })
 
@@ -94,6 +94,18 @@ export const Dashboard: React.FC = () => {
   const modelsQ = useQuery({
     queryKey: ['dashboard-models'],
     queryFn: async () => (await api.get<{ models: ModelStatusItem[] }>('/api/models')).data.models,
+  })
+
+  const monStatusQ = useQuery({
+    queryKey: ['dashboard-mon-status'],
+    queryFn: async () =>
+      (await api.get<{ queue_utilization?: number; packets_received?: number; active_flows?: number }>('/api/monitoring/status')).data,
+  })
+
+  const prevStatusQ = useQuery({
+    queryKey: ['dashboard-prev-status'],
+    queryFn: async () =>
+      (await api.get<{ ips_mode: string; emergency_disabled: boolean; pending_approvals?: number }>('/api/prevention/status')).data,
   })
 
   const refreshAll = useCallback(() => {
@@ -214,6 +226,32 @@ export const Dashboard: React.FC = () => {
         />
       </div>
 
+      {/* Telemetry Strip: Unknown Threats, Suspicious Hosts, Queue Utilization, Prevention Mode */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 text-[12px]">
+        <div className="soc-card px-3.5 py-2.5 flex items-center justify-between">
+          <span className="text-[#9CA3AF]">Unknown Threats</span>
+          <span className="font-mono font-semibold text-[#FCD34D]">{ov ? ov.unknown_threats : '—'}</span>
+        </div>
+        <div className="soc-card px-3.5 py-2.5 flex items-center justify-between">
+          <span className="text-[#9CA3AF]">Suspicious Hosts</span>
+          <span className="font-mono font-semibold text-[#FDA4AF]">
+            {distQ.data ? distQ.data.top_suspicious_ips.length : '—'}
+          </span>
+        </div>
+        <div className="soc-card px-3.5 py-2.5 flex items-center justify-between">
+          <span className="text-[#9CA3AF]">Queue Utilization</span>
+          <span className="font-mono font-semibold text-[#2DD4BF]">
+            {monStatusQ.data?.queue_utilization != null ? `${monStatusQ.data.queue_utilization.toFixed(1)}%` : '0.0%'}
+          </span>
+        </div>
+        <div className="soc-card px-3.5 py-2.5 flex items-center justify-between">
+          <span className="text-[#9CA3AF]">Prevention Mode</span>
+          <span className="font-mono font-semibold text-[#ECEEF2]">
+            {prevStatusQ.data?.emergency_disabled ? 'KILL SWITCH' : prevStatusQ.data?.ips_mode || 'DETECTION_ONLY'}
+          </span>
+        </div>
+      </div>
+
       {/* Main Network Activity + Threat & Severity Charts */}
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-4">
         <ChartContainer
@@ -226,7 +264,7 @@ export const Dashboard: React.FC = () => {
               onChange={(lbl) => {
                 setTimeRangeLabel(lbl)
                 const found = TIME_OPTIONS.find((o) => o.label === lbl)
-                if (found) setHoursParam(found.value)
+                if (found) setMinutesParam(found.value)
               }}
               options={TIME_OPTIONS.map((o) => ({ label: o.label, value: o.label }))}
             />
@@ -303,6 +341,28 @@ export const Dashboard: React.FC = () => {
             ))}
           </div>
         </div>
+      </div>
+
+      {/* Protocol Distribution & Host Activity */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <ChartContainer title="Protocol Distribution" subtitle="Observed network flow protocols">
+          {distQ.data && distQ.data.protocol_distribution.length > 0 ? (
+            <DistributionBarChart data={distQ.data.protocol_distribution} color="#2DD4BF" />
+          ) : (
+            <EmptyState title="No Protocol Data" message="Captured or replayed flows will populate protocol distribution." />
+          )}
+        </ChartContainer>
+
+        <ChartContainer title="Top Suspicious Host Activity" subtitle="Source IPs ranked by threat events">
+          {distQ.data && distQ.data.top_suspicious_ips.length > 0 ? (
+            <DistributionBarChart
+              data={distQ.data.top_suspicious_ips.slice(0, 8).map((h) => ({ name: h.source_ip, value: h.events }))}
+              color="#F43F5E"
+            />
+          ) : (
+            <EmptyState title="No Suspicious Hosts" message="No hosts with elevated threat activity recorded." />
+          )}
+        </ChartContainer>
       </div>
 
       {/* Recent Security Events & Active Incidents */}

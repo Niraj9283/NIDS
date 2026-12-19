@@ -9,7 +9,7 @@ export const AppLayout: React.FC = () => {
   const { user } = useAuth()
   const [collapsed, setCollapsed] = useState(false)
   const [mobileOpen, setMobileOpen] = useState(false)
-  const { connected } = useWebSocket('alerts', undefined, Boolean(user))
+  const { connected, stale } = useWebSocket('alerts', undefined, Boolean(user))
 
   return (
     <div className="min-h-screen bg-[#0B0C0F] text-[#ECEEF2] flex">
@@ -24,6 +24,7 @@ export const AppLayout: React.FC = () => {
         <TopNavigation
           onOpenMobileMenu={() => setMobileOpen(true)}
           wsConnected={connected}
+          wsStale={stale}
         />
 
         <main className="flex-1 p-4 lg:p-6 overflow-y-auto">

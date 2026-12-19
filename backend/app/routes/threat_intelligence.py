@@ -10,7 +10,7 @@ from sqlalchemy.orm import Session
 
 from backend.app.database import models, schemas
 from backend.app.database.connection import get_db
-from backend.app.dependencies import require_analyst_or_admin, require_any_authenticated
+from backend.app.dependencies import require_any_authenticated, require_security_admin
 from backend.app.services.threat_intelligence import threat_intel_service
 
 router = APIRouter(prefix="/api/threat-intelligence", tags=["Threat Intelligence"])
@@ -24,7 +24,7 @@ def get_status(_user: models.User = Depends(require_any_authenticated)) -> Dict[
 @router.post("/lookup")
 async def lookup_ip(
     payload: schemas.ThreatIntelLookupRequest,
-    user: models.User = Depends(require_analyst_or_admin),
+    user: models.User = Depends(require_security_admin),
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
     try:
