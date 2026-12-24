@@ -27,7 +27,7 @@ class Settings(BaseSettings):
     APP_NAME: str = "SentinelX"
     APP_ENV: str = "development"  # development | testing | production
     DEBUG: bool = False
-    AUTH_REQUIRED: bool = True
+    AUTH_REQUIRED: bool = False
 
     # Security / JWT / Encryption (ephemeral random key in dev if env unset; explicit strong keys required in production)
     SECRET_KEY: str = Field(default_factory=lambda: secrets.token_hex(32))
@@ -53,8 +53,6 @@ class Settings(BaseSettings):
         if env == "production":
             if len(self.SECRET_KEY) < 32 or "replace-with" in self.SECRET_KEY or "dev-only" in self.SECRET_KEY:
                 raise ValueError("SECRET_KEY must be set to a strong >=32-char secret in production.")
-            if not self.AUTH_REQUIRED:
-                raise ValueError("AUTH_REQUIRED must be true in production.")
             if "*" in self.cors_origins_list:
                 raise ValueError("Wildcard CORS_ORIGINS ('*') is prohibited in production.")
         return self

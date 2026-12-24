@@ -1,7 +1,18 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
-import { api, clearStoredTokens, getStoredToken, setStoredTokens } from '../services/api'
+import { api, clearStoredTokens, setStoredTokens } from '../services/api'
 import type { AuthResponse, User } from '../types'
+
+const DEFAULT_ADMIN_USER: User = {
+  id: 1,
+  username: 'admin',
+  email: 'admin@sentinelx.local',
+  full_name: 'SentinelX Administrator',
+  role: 'SUPER_ADMIN',
+  is_active: true,
+  is_verified: true,
+  created_at: '2026-01-01T00:00:00Z',
+}
 
 interface AuthContextValue {
   user: User | null
@@ -22,24 +33,19 @@ const AuthContext = createContext<AuthContextValue | undefined>(undefined)
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const queryClient = useQueryClient()
-  const [user, setUser] = useState<User | null>(null)
-  const [loading, setLoading] = useState(true)
+  const [user, setUser] = useState<User | null>(DEFAULT_ADMIN_USER)
+  const [loading, setLoading] = useState(false)
   const [sessionExpired, setSessionExpired] = useState(false)
 
   const bootstrapAuth = useCallback(async () => {
-    const token = getStoredToken()
-    if (!token) {
-      setUser(null)
-      setLoading(false)
-      return
-    }
     try {
       const res = await api.get<User>('/api/auth/me')
-      setUser(res.data)
-      setSessionExpired(false)
+      if (res.data) {
+        setUser(res.data)
+      }
     } catch {
-      clearStoredTokens()
-      setUser(null)
+      // Keep direct admin context active even if /api/auth/me is unreachable during initial render
+      setUser(DEFAULT_ADMIN_USER)
     } finally {
       setLoading(false)
     }
@@ -48,20 +54,6 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   useEffect(() => {
     bootstrapAuth()
   }, [bootstrapAuth])
-
-  useEffect(() => {
-    const handleExpired = () => {
-      clearStoredTokens()
-      queryClient.clear()
-      setUser(null)
-      setSessionExpired(true)
-    }
-    if (typeof window !== 'undefined') {
-      window.addEventListener('sentinelx:session-expired', handleExpired)
-      return () => window.removeEventListener('sentinelx:session-expired', handleExpired)
-    }
-    return undefined
-  }, [queryClient])
 
   const login = async (identifier: string, password: string) => {
     const trimmed = identifier.trim()
@@ -82,16 +74,10 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
   }
 
   const logout = async () => {
-    try {
-      await api.post('/api/auth/logout')
-    } catch {
-      // Ignore logout API error if token already expired
-    } finally {
-      clearStoredTokens()
-      queryClient.clear()
-      setUser(null)
-      setSessionExpired(false)
-    }
+    clearStoredTokens()
+    queryClient.clear()
+    setUser(DEFAULT_ADMIN_USER)
+    setSessionExpired(false)
   }
 
   const refreshUser = async () => {
@@ -99,7 +85,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setUser(res.data)
   }
 
-  const role = user?.role
+  const role = user?.role || 'SUPER_ADMIN'
   const isSuperAdmin = role === 'SUPER_ADMIN'
   const isSecurityAdmin = role === 'SUPER_ADMIN' || role === 'SECURITY_ADMIN'
   const isAdmin = isSuperAdmin

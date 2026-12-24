@@ -10,9 +10,10 @@ from fastapi import Depends, HTTPException, Request, WebSocket, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy.orm import Session
 
+from backend.app.config import get_settings
 from backend.app.database.connection import get_db
 from backend.app.database.models import User, UserSession
-from backend.app.middleware.security import decode_token
+from backend.app.middleware.security import decode_token, hash_password
 
 bearer_scheme = HTTPBearer(auto_error=False)
 
@@ -40,12 +41,36 @@ def _validate_active_session(db: Session, user_id: int, session_id: Optional[str
     return sess
 
 
+def _get_or_create_admin_user(db: Session) -> User:
+    """Return the active SUPER_ADMIN user for direct-admin mode (creating one if DB is empty)."""
+    admin = db.query(User).filter(User.role == "SUPER_ADMIN", User.is_active.is_(True)).first()
+    if admin is not None:
+        return admin
+    import secrets
+
+    admin = User(
+        username="admin",
+        email="admin@sentinelx.local",
+        full_name="SentinelX Administrator",
+        password_hash=hash_password(secrets.token_hex(24)),
+        role="SUPER_ADMIN",
+        is_active=True,
+        is_verified=True,
+    )
+    db.add(admin)
+    db.commit()
+    db.refresh(admin)
+    return admin
+
+
 def get_current_user(
     request: Request,
     credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
     db: Session = Depends(get_db),
 ) -> User:
     if credentials is None or not credentials.credentials:
+        if not get_settings().AUTH_REQUIRED:
+            return _get_or_create_admin_user(db)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Authentication credentials required.",
@@ -106,6 +131,8 @@ def authenticate_websocket(websocket: WebSocket, db: Session) -> Optional[User]:
         if auth_header.lower().startswith("bearer "):
             token = auth_header[7:].strip()
     if not token:
+        if not get_settings().AUTH_REQUIRED:
+            return _get_or_create_admin_user(db)
         return None
 
     try:

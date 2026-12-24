@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { useQuery } from '@tanstack/react-query'
-import { Bell, ChevronRight, Clock, LogOut, Menu, Palette, Search, User as UserIcon } from 'lucide-react'
+import { Bell, ChevronRight, Clock, Menu, Palette, Search, User as UserIcon } from 'lucide-react'
 import { api } from '../../services/api'
 import { useAuth } from '../../context/AuthContext'
 import { LiveStatusIndicator } from '../common/SeverityBadge'
@@ -14,7 +14,7 @@ export const TopNavigation: React.FC<{
   wsConnected: boolean
   wsStale?: boolean
 }> = ({ onOpenMobileMenu, wsConnected, wsStale = false }) => {
-  const { user, logout } = useAuth()
+  const { user } = useAuth()
   const location = useLocation()
   const navigate = useNavigate()
   const [searchQuery, setSearchQuery] = useState('')
@@ -203,17 +203,6 @@ export const TopNavigation: React.FC<{
                 className="w-full text-left px-2.5 py-1.5 rounded-md text-[#9CA3AF] hover:text-[#ECEEF2] hover:bg-[#1C2028] mt-0.5"
               >
                 System Settings
-              </button>
-              <button
-                onClick={async () => {
-                  setProfileOpen(false)
-                  await logout()
-                  navigate('/login', { replace: true })
-                }}
-                className="w-full text-left px-2.5 py-1.5 rounded-md text-[#FDA4AF] hover:bg-[#F43F5E]/10 mt-0.5 flex items-center gap-2"
-              >
-                <LogOut className="w-3.5 h-3.5" />
-                Sign Out
               </button>
             </div>
           )}

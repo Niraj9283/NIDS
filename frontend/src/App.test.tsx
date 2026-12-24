@@ -4,8 +4,6 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { Activity } from 'lucide-react'
 import { Dashboard } from './pages/Dashboard'
-import { Login } from './pages/Login'
-import { Register } from './pages/Register'
 import { ForgotPassword } from './pages/ForgotPassword'
 import { ResetPassword } from './pages/ResetPassword'
 import { VerifyEmail } from './pages/VerifyEmail'
@@ -19,32 +17,38 @@ import { AppSidebar, NAV_GROUPS } from './components/layout/AppSidebar'
 import { ToastProvider } from './components/common/ToastContext'
 import { AuthProvider, useAuth } from './context/AuthContext'
 import { App } from './App'
-import { api } from './services/api'
+
+if (typeof globalThis.ResizeObserver === 'undefined') {
+  globalThis.ResizeObserver = class ResizeObserver {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  }
+}
 
 describe('SentinelX Frontend Auth, Protected Routes, and Core Components', () => {
   beforeEach(() => {
     vi.restoreAllMocks()
   })
 
-  it('redirects direct navigation to protected routes to /login when unauthenticated', async () => {
+  it('opens directly into the SOC dashboard as SUPER_ADMIN without a login page', async () => {
     window.history.pushState({}, '', '/settings')
     render(<App />)
     await waitFor(() => {
-      expect(screen.getByText('SentinelX SOC')).toBeTruthy()
-      expect(screen.getByRole('button', { name: /sign in/i })).toBeTruthy()
+      expect(screen.getAllByText('Settings').length).toBeGreaterThan(0)
+      expect(screen.getAllByText(/admin/i).length).toBeGreaterThan(0)
     })
   })
 
-  it('clears user state and navigates on logout', async () => {
+  it('keeps admin session active on AuthProvider', async () => {
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    vi.spyOn(api, 'post').mockResolvedValueOnce({ data: { message: 'Logged out' } })
 
-    const LogoutProbe = () => {
-      const { user, logout } = useAuth()
+    const AdminProbe = () => {
+      const { user, isSuperAdmin } = useAuth()
       return (
         <div>
-          <span>{user ? `user:${user.username}` : 'guest'}</span>
-          <button onClick={() => logout()}>Do Logout</button>
+          <span>{user ? `user:${user.username}:${user.role}` : 'guest'}</span>
+          <span>{isSuperAdmin ? 'super-admin' : 'non-admin'}</span>
         </div>
       )
     }
@@ -54,19 +58,20 @@ describe('SentinelX Frontend Auth, Protected Routes, and Core Components', () =>
         <AuthProvider>
           <MemoryRouter initialEntries={['/']}>
             <Routes>
-              <Route path="/" element={<LogoutProbe />} />
+              <Route path="/" element={<AdminProbe />} />
             </Routes>
           </MemoryRouter>
         </AuthProvider>
       </QueryClientProvider>
     )
 
-    await waitFor(() => expect(screen.getByText('guest')).toBeTruthy())
-    fireEvent.click(screen.getByText('Do Logout'))
-    await waitFor(() => expect(screen.getByText('guest')).toBeTruthy())
+    await waitFor(() => {
+      expect(screen.getByText('user:admin:SUPER_ADMIN')).toBeTruthy()
+      expect(screen.getByText('super-admin')).toBeTruthy()
+    })
   })
 
-  it('renders all auth & security pages cleanly', () => {
+  it('renders dashboard and security pages cleanly', () => {
     const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } })
     render(
       <QueryClientProvider client={qc}>
@@ -74,8 +79,6 @@ describe('SentinelX Frontend Auth, Protected Routes, and Core Components', () =>
           <AuthProvider>
             <MemoryRouter>
               <Dashboard />
-              <Login />
-              <Register />
               <ForgotPassword />
               <ResetPassword />
               <VerifyEmail />
@@ -87,8 +90,6 @@ describe('SentinelX Frontend Auth, Protected Routes, and Core Components', () =>
       </QueryClientProvider>
     )
     expect(screen.getByText('Security Operations Center')).toBeTruthy()
-    expect(screen.getByText('SentinelX SOC')).toBeTruthy()
-    expect(screen.getByText('Create SentinelX Account')).toBeTruthy()
     expect(screen.getByText('Forgot Password')).toBeTruthy()
     expect(screen.getByRole('heading', { name: 'Reset Password' })).toBeTruthy()
     expect(screen.getByText('Verify Email Address')).toBeTruthy()

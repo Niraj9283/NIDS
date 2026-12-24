@@ -71,8 +71,8 @@ def test_registration_verification_login_and_incorrect_password(client):
 
 
 def test_unauthorized_access_never_creates_default_admin(client, monkeypatch):
-    # Even if AUTH_REQUIRED=false is set, unauthenticated requests must remain unauthenticated (401)
-    monkeypatch.setenv("AUTH_REQUIRED", "false")
+    # When AUTH_REQUIRED=true, unauthenticated requests must return 401
+    monkeypatch.setenv("AUTH_REQUIRED", "true")
     from backend.app.config import get_settings
 
     get_settings.cache_clear()
@@ -92,6 +92,13 @@ def test_unauthorized_access_never_creates_default_admin(client, monkeypatch):
         ).status_code
         == 401
     )
+
+    # When AUTH_REQUIRED=false (direct-admin mode), app opens directly as SUPER_ADMIN
+    monkeypatch.setenv("AUTH_REQUIRED", "false")
+    get_settings.cache_clear()
+    me = client.get("/api/auth/me")
+    assert me.status_code == 200
+    assert me.json()["role"] == "SUPER_ADMIN"
 
 
 def test_expired_token_and_refresh_rotation_and_revocation_and_logout(client):

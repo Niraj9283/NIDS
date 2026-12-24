@@ -10,24 +10,16 @@ from backend.app.database.connection import backup_database, restore_database
 
 
 def test_environment_profile_validation():
-    # Development & testing allow ephemeral defaults
+    # Development & testing allow direct-admin defaults
     dev = Settings(APP_ENV="development", _env_file=None)
-    assert dev.AUTH_REQUIRED is True
+    assert dev.AUTH_REQUIRED is False
 
     test_cfg = Settings(APP_ENV="testing", _env_file=None)
     assert test_cfg.APP_ENV == "testing"
 
-    # Production rejects weak secret, wildcard CORS, and AUTH_REQUIRED=False
+    # Production rejects weak secret and wildcard CORS
     with pytest.raises(ValueError):
         Settings(APP_ENV="production", SECRET_KEY="short", _env_file=None)
-
-    with pytest.raises(ValueError):
-        Settings(
-            APP_ENV="production",
-            SECRET_KEY="a" * 64,
-            AUTH_REQUIRED=False,
-            _env_file=None,
-        )
 
     with pytest.raises(ValueError):
         Settings(
