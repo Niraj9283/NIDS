@@ -87,15 +87,11 @@ class HybridDetectionService:
             features=features,
             pipeline=model_manager.pipeline,
             models={
-                "xgboost": model_manager.xgboost,
-                "ft_transformer": model_manager.ft_transformer,
                 "lstm": model_manager.lstm,
                 "autoencoder": model_manager.autoencoder,
                 "isolation_forest": model_manager.isolation_forest,
             },
             weights={
-                "xgboost": settings.DETECTION_WEIGHT_XGBOOST,
-                "ft_transformer": settings.DETECTION_WEIGHT_FT_TRANSFORMER,
                 "lstm": settings.DETECTION_WEIGHT_LSTM,
             },
             shap_explainer=model_manager.shap_explainer,

@@ -17,8 +17,6 @@ interface SettingsPayload {
   firewall_adapter: string
   protected_ips: string[]
   detection_weights: {
-    xgboost: number
-    ft_transformer: number
     lstm: number
     autoencoder: number
   }

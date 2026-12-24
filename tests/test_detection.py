@@ -79,8 +79,6 @@ def test_all_four_models_and_shap_on_synthetic_data(tmp_path):
 
 def test_detection_service_raises_when_no_models_loaded(monkeypatch):
     monkeypatch.setattr(model_manager, "pipeline", None)
-    monkeypatch.setattr(model_manager, "xgboost", None)
-    monkeypatch.setattr(model_manager, "ft_transformer", None)
     monkeypatch.setattr(model_manager, "lstm", None)
     monkeypatch.setattr(model_manager, "_loaded", True)
 

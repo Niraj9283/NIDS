@@ -128,7 +128,7 @@ def test_invalid_dataset_unlabeled_distinction_training_failure_and_rollback(cli
     monkeypatch.setitem(model_manager.retrain_status, "status", "RUNNING")
     dup_train = client.post(
         "/api/models/retrain",
-        json={"model_name": "xgboost", "dataset_name": "CIC-IDS2017", "max_rows": 1000, "epochs": 2},
+        json={"model_name": "lstm", "dataset_name": "CIC-IDS2017", "max_rows": 1000, "epochs": 2},
         headers=super_admin_headers,
     )
     assert dup_train.status_code == 409
@@ -136,10 +136,10 @@ def test_invalid_dataset_unlabeled_distinction_training_failure_and_rollback(cli
 
     # Drift endpoint & model rollback route
     assert client.get("/api/models/drift", headers=super_admin_headers).status_code == 200
-    versions = client.get("/api/models/versions?model_name=xgboost", headers=super_admin_headers)
+    versions = client.get("/api/models/versions?model_name=lstm", headers=super_admin_headers)
     assert versions.status_code == 200
     if versions.json()["items"]:
         first_id = versions.json()["items"][0]["id"]
         assert "artifact_hash" in versions.json()["items"][0]
-        rb = client.post(f"/api/models/xgboost/rollback?target_version_id={first_id}", headers=super_admin_headers)
+        rb = client.post(f"/api/models/lstm/rollback?target_version_id={first_id}", headers=super_admin_headers)
         assert rb.status_code == 200

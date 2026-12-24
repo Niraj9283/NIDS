@@ -30,9 +30,7 @@ class HybridDetectionEngine:
         behaviour_deviations: Optional[List[str]] = None,
         repeated_events_count: int = 0,
     ) -> Dict[str, Any]:
-        if pipeline is None or not any(
-            models.get(k) is not None for k in ("xgboost", "ft_transformer", "lstm")
-        ):
+        if pipeline is None or models.get("lstm") is None:
             return {
                 "detection_category": "MODEL_UNAVAILABLE",
                 "prediction": "ModelUnavailable",
@@ -92,7 +90,7 @@ class HybridDetectionEngine:
         model_probs: Dict[str, np.ndarray] = {}
         model_breakdown: Dict[str, Dict[str, Any]] = {}
 
-        for name in ("xgboost", "ft_transformer", "lstm"):
+        for name in ("lstm",):
             mod = models.get(name)
             unified = infer_unified(name, mod, X_scaled, class_names)
             if not unified.model_available or unified.class_probabilities is None:
@@ -196,7 +194,7 @@ class HybridDetectionEngine:
             try:
                 if hasattr(shap_explainer, "explain_with_metadata"):
                     shap_meta = shap_explainer.explain_with_metadata(
-                        X_scaled[0], predicted_class_idx=pred_idx, top_k=8, model_name="xgboost"
+                        X_scaled[0], predicted_class_idx=pred_idx, top_k=8, model_name="lstm"
                     )
                     shap_contribs = shap_meta.get("contributions", [])
                     shap_method = shap_meta.get("method", "shap_tree_explainer")

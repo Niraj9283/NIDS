@@ -68,7 +68,7 @@ export const ModelAnalytics: React.FC = () => {
   const { notify } = useToast()
   const queryClient = useQueryClient()
   const [activeTab, setActiveTab] = useState<TabKey>('comparison')
-  const [selectedMatrixModel, setSelectedMatrixModel] = useState('xgboost')
+  const [selectedMatrixModel, setSelectedMatrixModel] = useState('lstm')
   const [error, setError] = useState<string | null>(null)
 
   const metricsQ = useQuery({
@@ -472,7 +472,7 @@ export const ModelAnalytics: React.FC = () => {
               heightClass="h-80"
             />
           ) : (
-            <EmptyState title="No SHAP Importance Data" message="Train XGBoost to generate global SHAP attributions." />
+            <EmptyState title="No SHAP Importance Data" message="Global feature importance is generated from evaluated model artifacts." />
           )}
         </ChartContainer>
       )}

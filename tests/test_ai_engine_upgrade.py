@@ -82,7 +82,7 @@ def test_hybrid_six_decision_states():
         def predict_proba(self, x):
             return np.array([[0.9, 0.1]] * len(x))
 
-    out_insuff = hybrid_engine.infer({"Destination Port": 80.0}, pipe, {"xgboost": _DummySup()}, {"xgboost": 1.0})
+    out_insuff = hybrid_engine.infer({"Destination Port": 80.0}, pipe, {"lstm": _DummySup()}, {"lstm": 1.0})
     assert out_insuff["detection_category"] == "INSUFFICIENT_DATA"
 
     # 3-6. BENIGN, KNOWN_ATTACK, SUSPICIOUS_UNKNOWN, REQUIRES_INVESTIGATION

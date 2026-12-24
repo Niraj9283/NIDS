@@ -227,7 +227,7 @@ class ReportGenerateRequest(BaseModel):
 
 # --- Models ---
 class ModelRetrainRequest(BaseModel):
-    model_name: str = Field(default="all", pattern=r"^(all|xgboost|ft_transformer|lstm|autoencoder)$")
+    model_name: str = Field(default="all", pattern=r"^(all|lstm|autoencoder|isolation_forest)$")
     dataset_name: str = Field(default="CIC-IDS2017")
     max_rows: int = Field(default=100_000, ge=1000, le=2_500_000)
     epochs: int = Field(default=8, ge=1, le=50)

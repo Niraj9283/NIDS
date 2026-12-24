@@ -14,10 +14,8 @@ from sqlalchemy.orm import Session
 
 from ai_engine.explainability.shap_explainer import ShapFeatureExplainer
 from ai_engine.models.autoencoder.model import AutoencoderAnomalyModel
-from ai_engine.models.ft_transformer.model import FTTransformerIDSModel
 from ai_engine.models.isolation_forest.model import IsolationForestAnomalyModel
 from ai_engine.models.lstm.model import LSTMIDSModel
-from ai_engine.models.xgboost.model import XGBoostIDSModel
 from ai_engine.preprocessing.pipeline import SentinelXPreprocessingPipeline
 from backend.app.config import get_settings
 from backend.app.database import models as db_models
@@ -31,8 +29,6 @@ class ModelManager:
     def __init__(self) -> None:
         self._lock = threading.RLock()
         self.pipeline: Optional[SentinelXPreprocessingPipeline] = None
-        self.xgboost: Optional[XGBoostIDSModel] = None
-        self.ft_transformer: Optional[FTTransformerIDSModel] = None
         self.lstm: Optional[LSTMIDSModel] = None
         self.autoencoder: Optional[AutoencoderAnomalyModel] = None
         self.isolation_forest: Optional[IsolationForestAnomalyModel] = None
@@ -61,33 +57,7 @@ class ModelManager:
             else:
                 self.pipeline = None
 
-            xgb_dir = model_dir / "xgboost"
-            if (xgb_dir / "xgboost_model.joblib").exists():
-                try:
-                    self.xgboost = XGBoostIDSModel.load(xgb_dir)
-                    feat_names = (
-                        self.pipeline.selected_feature_names_
-                        if self.pipeline
-                        else self.xgboost.feature_names_
-                    )
-                    self.shap_explainer = ShapFeatureExplainer(self.xgboost, feat_names)
-                except Exception as exc:
-                    logger.error("Failed loading XGBoost model: %s", exc)
-                    self.xgboost = None
-                    self.shap_explainer = None
-            else:
-                self.xgboost = None
-                self.shap_explainer = None
-
-            ft_dir = model_dir / "ft_transformer"
-            if (ft_dir / "ft_transformer.pt").exists():
-                try:
-                    self.ft_transformer = FTTransformerIDSModel.load(ft_dir, use_gpu=use_gpu)
-                except Exception as exc:
-                    logger.error("Failed loading FT-Transformer model: %s", exc)
-                    self.ft_transformer = None
-            else:
-                self.ft_transformer = None
+            self.shap_explainer = None
 
             lstm_dir = model_dir / "lstm"
             if (lstm_dir / "lstm_model.pt").exists():
@@ -142,8 +112,6 @@ class ModelManager:
     def availability(self) -> Dict[str, bool]:
         return {
             "pipeline": self.pipeline is not None,
-            "xgboost": self.xgboost is not None,
-            "ft_transformer": self.ft_transformer is not None,
             "lstm": self.lstm is not None,
             "autoencoder": self.autoencoder is not None,
             "isolation_forest": self.isolation_forest is not None,
@@ -151,9 +119,7 @@ class ModelManager:
 
     def any_supervised_ready(self) -> bool:
         self.load_all()
-        return self.pipeline is not None and any(
-            m is not None for m in (self.xgboost, self.ft_transformer, self.lstm)
-        )
+        return self.pipeline is not None and self.lstm is not None
 
     def sync_metrics_to_db(self, db: Session) -> None:
         """Persist verified evaluation_report.json metrics into ModelVersion and ModelMetric tables."""
@@ -225,7 +191,7 @@ class ModelManager:
         eval_models = (self.evaluation_report or {}).get("models", {})
         schema_ver = self.pipeline.metadata().get("schema_version", "cic_flow_v1") if self.pipeline else "cic_flow_v1"
         results: List[Dict[str, Any]] = []
-        for name in ("xgboost", "ft_transformer", "lstm", "autoencoder", "isolation_forest"):
+        for name in ("lstm", "autoencoder", "isolation_forest"):
             is_trained = avail.get(name, False)
             eval_data = eval_models.get(name) if is_trained else None
             active_ver_tag = "v1.0.0"
